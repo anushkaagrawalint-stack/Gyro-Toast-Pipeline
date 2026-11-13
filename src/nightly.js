@@ -123,6 +123,7 @@ async function main() {
       await run("build drv (work window)", "build_drv.js");
       await run("build semantic (work window)", "build_semantic.js");
       await run("build output", "build_output.js");
+      await run("build panels", "build_panels.js");
       let bad = 0;
       for (const d of days(FROM, DATE)) if (!(await run(`reconciliation ${d}`, "reconcile.js", ["--date", d], { soft: true, retries: 1 }))) bad++;
       if (bad) { await save("failed", `${bad} day(s) failed reconciliation`); throw new Error(`${bad} day(s) failed reconciliation`); }
@@ -136,6 +137,7 @@ async function main() {
       await run("build drv", "build_drv.js");
       await run("build semantic", "build_semantic.js");
       await run("build output", "build_output.js");
+      await run("build panels", "build_panels.js");
       await run("reconciliation", "reconcile.js", ["--date", DATE], { retries: 1 });
     }
     await run("prune API log (order JSON older than 30 days)", "prune_raw.js", [], { soft: true });

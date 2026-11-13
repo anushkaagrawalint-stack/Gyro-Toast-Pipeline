@@ -1,0 +1,51 @@
+subject,measure,meaning,is_additive,semantic_source,toast_columns
+Orders,gross_sales,"Menu price of everything sold, before discounts, plus non-gratuity service charges",Yes,drv_gross_sales (once per order) + drv_live_charge_amount where is_gratuity_charge = false,Gross sales
+Orders,discount_amount,Money taken off by discounts,Yes,drv_discount_amount_total (once per order),Discount amount / Sales discounts
+Orders,refund_amount,"Money given back, on the refund date",Yes,items_refund_amount (drv_refund_date) + service_charge_refund_amount (drv_charge_refund_date) + drv_custom_refund_amount (payment_refund_business_date),Refund amount / Sales refunds
+Orders,net_sales,Gross − discounts − refunds,Yes,calculated from the three above,Net sales
+Orders,tax_amount,"Tax collected, net of refunded tax",Yes,drv_tax_amount_total − drv_tax_refund_amount (drv_tax_refund_date),Tax amount
+Orders,order_count,"Orders that count (not voided, at least one guest)",Yes,drv_order_counted,Orders / Total orders
+Orders,guest_count,Guests,Yes,guest_count,Total guests
+Orders,item_qty,Items sold on those orders,Yes,sem_order_items drv_countable_quantity (item rows),Items
+Orders,payment_count,Payments taken,Yes,sem_order_payments drv_payment_count,Total payments
+Orders,turn_time_seconds,Seconds orders were open (for average turn time),Yes,order_duration_seconds,Turn time (minutes) = sum ÷ orders ÷ 60
+Orders,avg per order / guest / payment,"Net sales ÷ orders, guests or payments",No,App calculates,"Avg/Order, Avg/Guest, Avg/Payment"
+Items,qty_sold,"Units sold (voided, deferred, waste excluded)",Yes,drv_countable_quantity (item rows); modifier_quantity (modifier rows),Qty sold / Items
+Items,gross_amount,Menu price before discounts,Yes,drv_gross_sales,Gross item amt / Gross sales
+Items,discount_amount,Item discounts + share of check discounts,Yes,drv_discount_incl_check_share,Discount amt
+Items,refund_amount,"Refunds, on the refund date",Yes,items_refund_amount on drv_refund_date,Refund amt
+Items,net_amount,Gross − discounts − refunds,Yes,drv_net_sales,Net item amt / Net sales
+Items,tax_amount,Tax on the item,Yes,drv_countable_tax_amount,Tax amt
+Items,void_amount,Value of voided lines (Toast nets discounts),Yes,"item_price_before_discount of voided item rows (Toast 'Void amt' 3,996.06 vs voided gross 4,050.81 — net-of-discount rule to confirm)",Void amt
+Items,voided_gross_amount,Voided lines at menu price,Yes,item_price_before_discount where is_item_voided,Voided gross item amt
+Items,voided_qty,Units voided,Yes,item_quantity where is_item_voided,Voided qty sold
+Items,waste_qty / waste_amount,Units and value marked waste,Yes,drv_sales_status = 'WASTE' (none in P7),Waste count / Waste amt
+Items,"avg price, qty incl. voids, gross incl. voids",Derived from the stored measures,No,App calculates,"Avg. price, Item qty incl. voids, Gross item amt incl. voids"
+Items,"cogs, gross_profit, gross_margin",Cost and profit,—,Gap: no cost data loaded,"Item COGS, COGS, Gross profit, Gross margin (%)"
+Payments,payment_count,Payments,Yes,drv_payment_count,Count
+Payments,amount,Money received (captured),Yes,"payment_amount where payment_status = 'CAPTURED', on paid_business_date",Amount
+Payments,tips,Tips on payments,Yes,drv_tips,Tips
+Payments,gratuity,Automatic gratuity,Yes,drv_gratuity_amount,Grat
+Payments,tax_amount,Tax inside the payment,Yes,drv_payment_tax_amount,Tax amount
+Payments,refunds,Payments refunded,Yes,"drv_refund_net (negative), on payment_refund_business_date",Refunds
+Payments,tip_refunds,Tips refunded,Yes,drv_tip_refund,Tip refunds
+Payments,processing_fees,Card processing fees,Yes,payment_processing_fee_amount,—
+Payments,deposit_sales_collected,Deposits collected (Toast's line under the payment subtotal),Yes,"drv_paid_in_advance_amount (to confirm against Toast 3,173.10)",Deposit Sales Collected
+Payments,"legacy tips, total, tips/grat %",tips + tip refunds; amount + tips + refunds; (tips + grat) ÷ amount,No,App calculates,"Legacy tips, Total, Tips/Grat %"
+Discounts,application_count,Times a discount was applied,Yes,drv_is_live_discount,Count
+Discounts,order_count,Orders that used the discount,Partly,drv_discount_order_flag — never add across discount names,Orders
+Discounts,discount_amount,Money taken off,Yes,drv_discount,Amount
+Service charges,charge_count,Charges applied,Yes,count of service-charge rows in sem_order_header,Count
+Service charges,charge_amount,Charge money (Toast shows it net of refunds),Yes,drv_live_charge_amount; charge_refund_amount = service_charge_refund_amount on drv_charge_refund_date,Amount
+Service charges,charge_tax_amount,Tax on charges,Yes,drv_charge_tax_amount,—
+Tax,tax_amount,Tax for that tax,Yes,drv_tax_jurisdiction_amount (tax rows),Tax amount
+Tax,tax_refund_amount,Tax refunded,Yes,drv_tax_refund_amount on drv_tax_refund_date,—
+Tax,taxable_amount,Sales the tax applied to,No,drv_taxable_amount — never total across taxes,Taxable amount
+Tax,facilitator_base,Sales whose tax a marketplace remits,Yes,drv_facilitator_base,—
+Exceptions,amount / order_count / item_qty,"Value, orders, units of voids, unpaid, deferred, waste",Yes,see EXCEPTION_TYPE,Void / Unpaid / Deferred summaries
+Labor,"regular_hours, overtime_hours",Hours worked,Yes,"employee_regular_hours, labor_overtime_hours",—
+Labor,regular_pay,Regular pay,Yes,drv_regular_pay,—
+Labor,tips_withheld,Tips withheld,Yes,employee_tips_withheld_amount,Tips withheld
+Labor,"cash_tips_declared, non_cash_tips, gratuity, sales",Tips and sales per shift,Yes,"employee_cash_tips_declared_amount, employee_non_cash_tips_amount, cash_/non_cash_gratuity_service_charge_amount, drv_total_sales",—
+Labor,"overtime_pay, total_pay",Customer rule (e.g. 1.5x),—,Not stored: customer-specific rule,—
+Summary,value,One number per metric_code per store and day,Yes,see Panels › Summary sections,Revenue / Net sales / Tip / Void / Deferred / Unpaid summaries

@@ -1,0 +1,14 @@
+version: 2
+seeds:
+  - name: panel_sections
+    config:
+      column_types: {sort_rule: string, status: string}
+  - name: panel_members_fixed
+    config:
+      column_types: {member_code: string, member_label: string, sort_order: int64}
+    columns:
+      - name: section_code
+        tests: [not_null]
+  - name: panel_measures
+    config:
+      column_types: {is_additive: string}

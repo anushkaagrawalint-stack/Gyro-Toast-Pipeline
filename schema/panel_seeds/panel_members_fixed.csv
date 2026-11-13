@@ -1,0 +1,141 @@
+subject,section_code,member_code,member_label,sort_order
+Summary,NET_SALES_SUMMARY,GROSS_SALES,Gross sales,1
+Summary,NET_SALES_SUMMARY,SALES_DISCOUNTS,Sales discounts,2
+Summary,NET_SALES_SUMMARY,SALES_REFUNDS,Sales refunds,3
+Summary,NET_SALES_SUMMARY,NET_SALES,Net sales,4
+Summary,NET_SALES_SUMMARY,ITEM_DISCOUNTS,of which: item-level discounts,5
+Summary,NET_SALES_SUMMARY,CHECK_DISCOUNTS,of which: check-level discounts,6
+Summary,REVENUE_SUMMARY,NET_SALES,Net sales,1
+Summary,REVENUE_SUMMARY,GRATUITY,Gratuity,2
+Summary,REVENUE_SUMMARY,TAX_AMOUNT,Tax amount,3
+Summary,REVENUE_SUMMARY,FUNDRAISING_CONTRIBUTIONS,Fundraising contributions (gap),4
+Summary,REVENUE_SUMMARY,FUNDRAISING_REFUNDS,Fundraising contribution refunds (gap),5
+Summary,REVENUE_SUMMARY,CASH_ROUNDING,Cash rounding (gap),6
+Summary,REVENUE_SUMMARY,TIPS,Tips,7
+Summary,REVENUE_SUMMARY,DEFERRED_GIFT_CARDS,Deferred (gift cards),8
+Summary,REVENUE_SUMMARY,DEFERRED_HOUSE_ACCOUNTS,Deferred (house accounts) (gap),9
+Summary,REVENUE_SUMMARY,DEFERRED_OTHER,Deferred (other) (gap),10
+Summary,REVENUE_SUMMARY,DEFERRED_TAX,Deferred tax amount,11
+Summary,REVENUE_SUMMARY,PAID_IN_TOTAL,Paid in total,12
+Summary,REVENUE_SUMMARY,TOTAL,Total,13
+Summary,TIP_SUMMARY,TIPS_COLLECTED,Tips collected,1
+Summary,TIP_SUMMARY,TIPS_REFUNDED,Tips refunded,2
+Summary,TIP_SUMMARY,TOTAL_TIPS,Total tips,3
+Summary,TIP_SUMMARY,TIPS_WITHHELD,Tips withheld,4
+Summary,TIP_SUMMARY,TIPS_AFTER_WITHHOLDING,Tips after withholding,5
+Summary,VOID_SUMMARY,VOID_AMOUNT,Void amount,1
+Summary,VOID_SUMMARY,VOID_ORDER_COUNT,Void order count,2
+Summary,VOID_SUMMARY,VOID_ITEM_COUNT,Void item count,3
+Summary,DEFERRED_SUMMARY,DEFERRED_GROSS,Gross amount,1
+Summary,DEFERRED_SUMMARY,DEFERRED_DISCOUNTS,Discounts,2
+Summary,DEFERRED_SUMMARY,DEFERRED_REFUNDS,Refunds,3
+Summary,DEFERRED_SUMMARY,DEFERRED_NET,Net amount,4
+Summary,UNPAID_SUMMARY,UNPAID_AMOUNT,Unpaid amount,1
+Orders,DAY_OF_WEEK,Mon,Mon,1
+Orders,DAY_OF_WEEK,Tue,Tue,2
+Orders,DAY_OF_WEEK,Wed,Wed,3
+Orders,DAY_OF_WEEK,Thu,Thu,4
+Orders,DAY_OF_WEEK,Fri,Fri,5
+Orders,DAY_OF_WEEK,Sat,Sat,6
+Orders,DAY_OF_WEEK,Sun,Sun,7
+Orders,HOUR_OF_DAY,0,00:00,1
+Orders,HOUR_OF_DAY,1,01:00,2
+Orders,HOUR_OF_DAY,2,02:00,3
+Orders,HOUR_OF_DAY,3,03:00,4
+Orders,HOUR_OF_DAY,4,04:00,5
+Orders,HOUR_OF_DAY,5,05:00,6
+Orders,HOUR_OF_DAY,6,06:00,7
+Orders,HOUR_OF_DAY,7,07:00,8
+Orders,HOUR_OF_DAY,8,08:00,9
+Orders,HOUR_OF_DAY,9,09:00,10
+Orders,HOUR_OF_DAY,10,10:00,11
+Orders,HOUR_OF_DAY,11,11:00,12
+Orders,HOUR_OF_DAY,12,12:00,13
+Orders,HOUR_OF_DAY,13,13:00,14
+Orders,HOUR_OF_DAY,14,14:00,15
+Orders,HOUR_OF_DAY,15,15:00,16
+Orders,HOUR_OF_DAY,16,16:00,17
+Orders,HOUR_OF_DAY,17,17:00,18
+Orders,HOUR_OF_DAY,18,18:00,19
+Orders,HOUR_OF_DAY,19,19:00,20
+Orders,HOUR_OF_DAY,20,20:00,21
+Orders,HOUR_OF_DAY,21,21:00,22
+Orders,HOUR_OF_DAY,22,22:00,23
+Orders,HOUR_OF_DAY,23,23:00,24
+Orders,SALES_CHANNEL,FIRST_PARTY,First Party,1
+Orders,SALES_CHANNEL,FIRST_PARTY_DIGITAL,First Party Digital,2
+Orders,SALES_CHANNEL,MARKETPLACE,Marketplace,3
+Orders,SALES_CHANNEL,CATERING_DIRECT,Catering Direct,4
+Orders,SALES_CHANNEL,CATERING_MARKETPLACE,Catering Marketplace,5
+Orders,SALES_CHANNEL,CORPORATE_DINING,Corporate Dining,6
+Orders,SALES_CHANNEL,UNMAPPED,Unmapped,7
+Orders,SALES_CHANNEL,UNKNOWN,Unknown,8
+Orders,PARTNER,UberEats,UberEats,1
+Orders,PARTNER,DoorDash,DoorDash,2
+Orders,PARTNER,Grubhub,Grubhub,3
+Orders,PARTNER,Postmates,Postmates,4
+Orders,PARTNER,Open App,Open App,5
+Orders,PARTNER,EzCater,EzCater,6
+Orders,PARTNER,Fooda,Fooda,7
+Orders,PARTNER,Aramark,Aramark,8
+Orders,PARTNER,Eurest,Eurest,9
+Orders,PARTNER,Cureate,Cureate,10
+Orders,PARTNER,HUNGRY,HUNGRY,11
+Orders,PARTNER,Metz,Metz,12
+Orders,PARTNER,Sharebite,Sharebite,13
+Orders,PARTNER,Territory,Territory,14
+Orders,PARTNER,ZeroCater,ZeroCater,15
+Orders,PARTNER,None (first party),None (first party),16
+Orders,SERVICE_MODE,QUICK_SERVICE,Quick Service,1
+Items,SALES_STATUS,SOLD,Sold,1
+Items,SALES_STATUS,WASTE,Waste,2
+Items,SALES_STATUS,VOIDED,Voided,3
+Items,SALES_STATUS,DEFERRED,Deferred (gift cards),4
+Items,HOUR_OF_DAY,0,00:00,1
+Items,HOUR_OF_DAY,1,01:00,2
+Items,HOUR_OF_DAY,2,02:00,3
+Items,HOUR_OF_DAY,3,03:00,4
+Items,HOUR_OF_DAY,4,04:00,5
+Items,HOUR_OF_DAY,5,05:00,6
+Items,HOUR_OF_DAY,6,06:00,7
+Items,HOUR_OF_DAY,7,07:00,8
+Items,HOUR_OF_DAY,8,08:00,9
+Items,HOUR_OF_DAY,9,09:00,10
+Items,HOUR_OF_DAY,10,10:00,11
+Items,HOUR_OF_DAY,11,11:00,12
+Items,HOUR_OF_DAY,12,12:00,13
+Items,HOUR_OF_DAY,13,13:00,14
+Items,HOUR_OF_DAY,14,14:00,15
+Items,HOUR_OF_DAY,15,15:00,16
+Items,HOUR_OF_DAY,16,16:00,17
+Items,HOUR_OF_DAY,17,17:00,18
+Items,HOUR_OF_DAY,18,18:00,19
+Items,HOUR_OF_DAY,19,19:00,20
+Items,HOUR_OF_DAY,20,20:00,21
+Items,HOUR_OF_DAY,21,21:00,22
+Items,HOUR_OF_DAY,22,22:00,23
+Items,HOUR_OF_DAY,23,23:00,24
+Payments,PAYMENT_TYPE,Credit/debit,Credit/debit,1
+Payments,PAYMENT_TYPE,Other,Other,2
+Payments,PAYMENT_TYPE,Gift Card,Gift Card,3
+Payments,PAYMENT_TYPE,Cash,Cash,4
+Discounts,DISCOUNT_SCOPE,ITEM,Item level,1
+Discounts,DISCOUNT_SCOPE,CHECK,Check level,2
+Service charges,IS_GRATUITY,0,Not a gratuity — restaurant revenue,1
+Service charges,IS_GRATUITY,1,Gratuity — staff money,2
+Service charges,IS_TAXABLE,1,Taxable charge,1
+Service charges,IS_TAXABLE,0,Non-taxable charge,2
+Tax,IS_MARKETPLACE_REMITTED,False,Remitted by the restaurant,1
+Tax,IS_MARKETPLACE_REMITTED,True,Remitted by the marketplace,2
+Tax,TAX_JURISDICTION,VA,VA,1
+Tax,TAX_JURISDICTION,DC,DC,2
+Tax,TAX_JURISDICTION,MD,MD,3
+Tax,TAX_JURISDICTION,MULTI,MULTI,4
+Tax,TAX_JURISDICTION,NONE,NONE,5
+Exceptions,EXCEPTION_TYPE,VOID,Void,1
+Exceptions,EXCEPTION_TYPE,UNPAID,Unpaid,2
+Exceptions,EXCEPTION_TYPE,DEFERRED,Deferred,3
+Exceptions,EXCEPTION_TYPE,WASTE,Waste,4
+Exceptions,DEFERRED_TYPE,GIFT_CARDS,Deferred (gift cards),1
+Exceptions,DEFERRED_TYPE,HOUSE_ACCOUNTS,Deferred (house accounts) — gap,2
+Exceptions,DEFERRED_TYPE,OTHER,Deferred (other) — gap,3
