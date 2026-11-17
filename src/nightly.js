@@ -119,6 +119,9 @@ async function main() {
         await run(`build drv ${cs}-${ce}`, "build_drv.js");
         await run(`build semantic ${cs}-${ce}`, "build_semantic.js");
       }
+      // --no-finish: only the per-period input/drv/sem builds. A multi-period backfill runs this for each batch and finishes
+      // (work window, output, panels, reconciliation) once, in the last run, instead of repeating that ~20 min per period.
+      if (flag("no-finish")) { await save("success"); console.log(`\nNIGHTLY OK (period builds only, no output yet) for ${DATE}`); return; }
       await run("build input (work window)", "build_input.js", ["--full"]);
       await run("build drv (work window)", "build_drv.js");
       await run("build semantic (work window)", "build_semantic.js");

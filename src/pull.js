@@ -125,7 +125,9 @@ async function main() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: LOCATIONS.length + 2 });
   // an idle connection dropped by the network must not crash the process (the pool reconnects on the next query)
   pool.on("error", (e) => console.error("db connection dropped (pool will reconnect):", e.message));
-  await pool.query(fs.readFileSync(path.join(__dirname, "../sql/001_raw.sql"), "utf8"));
+  // PULL_SKIP_DDL=1: parallel backfill pulls skip the schema script - its ALTER TABLE ... IF NOT EXISTS takes an exclusive lock and
+  // deadlocks against the other pulls' open inserts. The tables already exist; nightly (no flag) still runs it.
+  if (!process.env.PULL_SKIP_DDL) await pool.query(fs.readFileSync(path.join(__dirname, "../sql/001_raw.sql"), "utf8"));
   for (const l of LOCATIONS)
     await pool.query(
       `INSERT INTO raw.tenant_locations(org,tenant,location_name,location_guid) VALUES ('Gyro',$1,$2,$3)
