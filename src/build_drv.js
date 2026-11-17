@@ -216,6 +216,14 @@ async function main() {
       if (!ok) { for (const x of g.cols) { sel.push(`NULL::text AS ${q(x.out)}`); warn.push(`${name}.${x.out}: join to ${g.stab} unavailable -> NULL`); } continue; }
       joins.push(`LEFT JOIN (SELECT DISTINCT ON (store_location_id, ${q(g.rcol)}::text) store_location_id, ${q(g.rcol)}::text AS k, ${g.cols.map((x) => `${q(x.src)} AS ${q(x.out)}`).join(", ")}
         FROM input.${g.stab} ORDER BY store_location_id, ${q(g.rcol)}::text) j${ji} ON j${ji}.store_location_id=t0.store_location_id AND j${ji}.k=t0.${q(g.lcol)}::text`);
+      if (g.stab === "in_config_dining_option") {
+        // an order can carry a dining option id that is missing from its own store's config (Spring Klein dine-in); the same id is
+        // the same option in the other stores, so fall back to any store's row for that id (own store always wins)
+        joins.push(`LEFT JOIN (SELECT DISTINCT ON (${q(g.rcol)}::text) ${q(g.rcol)}::text AS k, ${g.cols.map((x) => `${q(x.src)} AS ${q(x.out)}`).join(", ")}
+          FROM input.${g.stab} ORDER BY ${q(g.rcol)}::text, store_location_id) f${ji} ON f${ji}.k=t0.${q(g.lcol)}::text`);
+        for (const x of g.cols) sel.push(`coalesce(j${ji}.${q(x.out)}, f${ji}.${q(x.out)}) AS ${q(x.out)}`);
+        continue;
+      }
       for (const x of g.cols) sel.push(`j${ji}.${q(x.out)} AS ${q(x.out)}`);
     }
     let sql = `SELECT ${sel.join(", ")} FROM input.${inT} t0 LEFT JOIN drv.lineage l ON l.store_location_id=t0.store_location_id ${joins.join(" ")}`;
