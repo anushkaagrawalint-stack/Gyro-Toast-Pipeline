@@ -7,7 +7,7 @@
 # SHARED RULES (aliases o=in_order c=in_check i=in_items m=in_modifier p=in_payment t=in_tax d=in_discount s=in_service_charge ci=in_discount_combo_item):
 #   LIVE_ORDER(o): o.is_order_voided is not true   [tables: in_order]
 #   LIVE_CHECK(c): LIVE_ORDER(o of c.order_id) AND c.is_check_voided is not true AND c.is_check_deleted is not true   [tables: in_check + in_order]
-#   LIVE_DISCOUNT(d): d.discount_name <> 'Waste' AND d.processing_state <> 'VOID'   [tables: in_discount]
+#   LIVE_DISCOUNT(d): d.discount_name <> 'Waste' AND d.processing_state NOT IN ('VOID','PENDING_VOID')   [tables: in_discount]
 #   WASTE_ITEM(i): EXISTS in_discount d WHERE d.item_id = i.item_id AND d.modifier_id IS NULL AND d.discount_name = 'Waste' (+ tenant_location_id)   [tables: in_items + in_discount]
 #   LIVE_ITEM(i): LIVE_CHECK(c of i.check_id) AND i.is_item_voided is not true   [tables: in_items + in_check]
 #   COUNTABLE_ITEM(i): LIVE_ITEM(i) AND i.item_is_deferred is not true AND NOT WASTE_ITEM(i)   [tables: in_items + in_check + in_order + in_discount]
@@ -1348,7 +1348,7 @@ models:
       total: 63
     shared_rules:
       LIVE_CHECK(c): 'LIVE_ORDER(o of c.order_id) AND c.is_check_voided is not true AND c.is_check_deleted is not true  [tables: in_check + in_order]'
-      LIVE_DISCOUNT(d): 'd.discount_name <> ''Waste'' AND d.processing_state <> ''VOID''  [tables: in_discount]'
+      LIVE_DISCOUNT(d): 'd.discount_name <> ''Waste'' AND d.processing_state NOT IN (''VOID'',''PENDING_VOID'')  [tables: in_discount]'
       LIVE_ORDER(o): 'o.is_order_voided is not true  [tables: in_order]'
     join_keys:
     - 'in_check -> in_order: c.tenant_location_id = o.tenant_location_id AND c.order_id = o.order_id'
@@ -2724,7 +2724,7 @@ models:
       COUNTABLE_ITEM(i): 'LIVE_ITEM(i) AND i.item_is_deferred is not true AND NOT WASTE_ITEM(i)  [tables: in_items + in_check + in_order + in_discount]'
       ITEM_TAXES(i): 'the in_tax rows t WHERE t.item_id = i.item_id AND t.modifier_id IS NULL AND t.check_service_charge_id IS NULL  [tables: in_tax]'
       LIVE_CHECK(c): 'LIVE_ORDER(o of c.order_id) AND c.is_check_voided is not true AND c.is_check_deleted is not true  [tables: in_check + in_order]'
-      LIVE_DISCOUNT(d): 'd.discount_name <> ''Waste'' AND d.processing_state <> ''VOID''  [tables: in_discount]'
+      LIVE_DISCOUNT(d): 'd.discount_name <> ''Waste'' AND d.processing_state NOT IN (''VOID'',''PENDING_VOID'')  [tables: in_discount]'
       LIVE_ITEM(i): 'LIVE_CHECK(c of i.check_id) AND i.is_item_voided is not true  [tables: in_items + in_check]'
       LIVE_ORDER(o): 'o.is_order_voided is not true  [tables: in_order]'
       WASTE_ITEM(i): 'EXISTS in_discount d WHERE d.item_id = i.item_id AND d.modifier_id IS NULL AND d.discount_name = ''Waste'' (+ tenant_location_id)  [tables: in_items + in_discount]'
@@ -6266,7 +6266,7 @@ models:
     shared_rules:
       COUNTABLE_ITEM(i): 'LIVE_ITEM(i) AND i.item_is_deferred is not true AND NOT WASTE_ITEM(i)  [tables: in_items + in_check + in_order + in_discount]'
       LIVE_CHECK(c): 'LIVE_ORDER(o of c.order_id) AND c.is_check_voided is not true AND c.is_check_deleted is not true  [tables: in_check + in_order]'
-      LIVE_DISCOUNT(d): 'd.discount_name <> ''Waste'' AND d.processing_state <> ''VOID''  [tables: in_discount]'
+      LIVE_DISCOUNT(d): 'd.discount_name <> ''Waste'' AND d.processing_state NOT IN (''VOID'',''PENDING_VOID'')  [tables: in_discount]'
       LIVE_ITEM(i): 'LIVE_CHECK(c of i.check_id) AND i.is_item_voided is not true  [tables: in_items + in_check]'
       LIVE_ORDER(o): 'o.is_order_voided is not true  [tables: in_order]'
       WASTE_ITEM(i): 'EXISTS in_discount d WHERE d.item_id = i.item_id AND d.modifier_id IS NULL AND d.discount_name = ''Waste'' (+ tenant_location_id)  [tables: in_items + in_discount]'

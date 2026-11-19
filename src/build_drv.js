@@ -27,7 +27,7 @@ const LIVE_CHECK_OF = (col) => `EXISTS (SELECT 1 FROM drv.h_live_check h WHERE h
 const LIVE_ITEM_OF = (col) => `EXISTS (SELECT 1 FROM drv.h_live_item h WHERE h.store_location_id=t.store_location_id AND h.item_id=t.${col})`;
 const COUNT_ITEM_OF = (col) => `EXISTS (SELECT 1 FROM drv.h_countable_item h WHERE h.store_location_id=t.store_location_id AND h.item_id=t.${col})`;
 const WASTE_OF = (col) => `EXISTS (SELECT 1 FROM drv.h_waste_item h WHERE h.store_location_id=t.store_location_id AND h.item_id=t.${col})`;
-const LD = (d) => `coalesce(${d}.discount_name,'')<>'Waste' AND coalesce(${d}.processing_state,'')<>'VOID'`;
+const LD = (d) => `coalesce(${d}.discount_name,'')<>'Waste' AND coalesce(${d}.processing_state,'') NOT IN ('VOID','PENDING_VOID')`;
 const LIVE_PAY = (p) => `${p}.payment_status IN ('CAPTURED','AUTHORIZED')`;
 const ITEM_TAXES = (a, col = "item_id") => `${a}.store_location_id=t.store_location_id AND ${a}.item_id=t.${col} AND ${a}.modifier_id IS NULL AND ${a}.check_service_charge_id IS NULL`;
 const SEQ = (x) => `nullif(${x},'')::int`;
