@@ -184,7 +184,10 @@ const STEPS = [
   // line_type: menuItem | openItem | modifier | specialRequest (a modifier with no modifier group). size_modifier is filled only for
   // size groups (pricing mode REPLACES_PRICE) - Gyro has none.
   ["agg_product_mix_daily", `CREATE TABLE output.agg_product_mix_daily AS
-    WITH itm AS (
+    WITH mgx AS ( -- dominant group name per modifier name, to tell real modifiers (group name lost from latest copy) from true free-text special requests (INFERRED)
+      SELECT modifier_name, mode() WITHIN GROUP (ORDER BY modifier_group_name) nm
+      FROM sem.sem_order_items WHERE row_type='modifier' AND nullif(modifier_group_name,'') IS NOT NULL GROUP BY 1),
+    itm AS (
       SELECT i.tenant_id, i.store_location_id, ${D("i.order_business_date")} AS business_date,
         CASE WHEN i.drv_is_open_item = 1 THEN 'openItem' ELSE 'menuItem' END AS line_type,
         i.menu_name, i.menu_group_id, i.menu_group_name AS group_name_line, i.menu_item_id, i.menu_item_name AS item_name_line,
@@ -199,7 +202,7 @@ const STEPS = [
       FROM sem.sem_order_items i WHERE i.row_type='item' GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14),
     mdf AS (
       SELECT m.tenant_id, m.store_location_id, ${D("m.order_business_date")} AS business_date,
-        CASE WHEN m.modifier_group_name IS NULL THEN 'specialRequest' ELSE 'modifier' END AS line_type,
+        CASE WHEN coalesce(nullif(m.modifier_group_name,''), mgx.nm) IS NULL THEN 'specialRequest' ELSE 'modifier' END AS line_type,
         p.menu_name, p.menu_group_id, p.menu_group_name AS group_name_line, p.menu_item_id, p.menu_item_name AS item_name_line,
         m.sales_category_id, m.sales_category_name AS cat_name_line,
         CASE WHEN m.modifier_group_pricing_mode = 'REPLACES_PRICE' THEN m.modifier_name END AS size_modifier,
@@ -214,6 +217,7 @@ const STEPS = [
       FROM sem.sem_order_items m
       LEFT JOIN (SELECT DISTINCT ON (store_location_id, item_id) store_location_id, item_id, menu_name, menu_group_id, menu_group_name, menu_item_id, menu_item_name, item_name
                  FROM sem.sem_order_items WHERE row_type='item' ORDER BY store_location_id, item_id) p ON p.store_location_id = m.store_location_id AND p.item_id = m.item_id
+      LEFT JOIN mgx ON mgx.modifier_name = m.modifier_name
       WHERE m.row_type='modifier' GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14),
     u AS (SELECT * FROM itm UNION ALL SELECT * FROM mdf),
     gx AS ( -- best-effort crosswalk: dominant group/menu name per menu_group_id, to recover historical lines whose current-copy name is NULL (INFERRED)
