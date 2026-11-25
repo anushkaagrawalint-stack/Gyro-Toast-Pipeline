@@ -28,6 +28,15 @@ const LIVE_ITEM_OF = (col) => `EXISTS (SELECT 1 FROM drv.h_live_item h WHERE h.s
 const COUNT_ITEM_OF = (col) => `EXISTS (SELECT 1 FROM drv.h_countable_item h WHERE h.store_location_id=t.store_location_id AND h.item_id=t.${col})`;
 const WASTE_OF = (col) => `EXISTS (SELECT 1 FROM drv.h_waste_item h WHERE h.store_location_id=t.store_location_id AND h.item_id=t.${col})`;
 const LD = (d) => `coalesce(${d}.discount_name,'')<>'Waste' AND coalesce(${d}.processing_state,'') NOT IN ('VOID','PENDING_VOID')`;
+// sales categories that were deleted from Toast's config (the API no longer names them): id -> name, from schema/sales_category_overrides.csv
+const SALES_CAT_OVERRIDES = fs.readFileSync(path.join(__dirname, "../schema/sales_category_overrides.csv"), "utf8").trim().split("\n").slice(1)
+  .map((l) => l.match(/^([0-9a-f-]{36}),([^,]*),/)).filter(Boolean).map((m) => [m[1], m[2]]);
+// dining options missing from every store's config: id -> name, from schema/dining_option_overrides.csv
+const DINING_OPTION_OVERRIDES = fs.readFileSync(path.join(__dirname, "../schema/dining_option_overrides.csv"), "utf8").trim().split("\n").slice(1)
+  .map((l) => l.match(/^([0-9a-f-]{36}),([^,]*),/)).filter(Boolean).map((m) => [m[1], m[2]]);
+// "Other" payment types missing from every store's config: id -> name, from schema/payment_type_overrides.csv
+const PAYMENT_TYPE_OVERRIDES = fs.readFileSync(path.join(__dirname, "../schema/payment_type_overrides.csv"), "utf8").trim().split("\n").slice(1)
+  .map((l) => l.match(/^([0-9a-f-]{36}),([^,]*),/)).filter(Boolean).map((m) => [m[1], m[2]]);
 const LIVE_PAY = (p) => `${p}.payment_status IN ('CAPTURED','AUTHORIZED')`;
 const ITEM_TAXES = (a, col = "item_id") => `${a}.store_location_id=t.store_location_id AND ${a}.item_id=t.${col} AND ${a}.modifier_id IS NULL AND ${a}.check_service_charge_id IS NULL`;
 const SEQ = (x) => `nullif(${x},'')::int`;
@@ -37,7 +46,7 @@ const REFUND_DATE = (orderCol, rtCol) =>
 // ---------- calculated columns: [name, level, sql] ---------------------------------------
 const CALC = {
   drv_check: [
-    ["drv_service_charge", 0, `CASE WHEN ${LIVE_CHECK_OF("check_id")} THEN coalesce((SELECT sum(s.service_charge_amount) FROM input.in_service_charge s WHERE ${SAME("s", "check_id")}),0) ELSE 0 END`],
+    ["drv_service_charge", 0, `CASE WHEN ${LIVE_CHECK_OF("check_id")} THEN coalesce((SELECT sum(s.service_charge_amount) FROM input.in_service_charge s WHERE ${SAME("s", "check_id")} AND coalesce(s.check_service_charge_category,'')<>'FUNDRAISING_CAMPAIGN' AND s.is_check_service_charge_gratuity IS NOT TRUE),0) ELSE 0 END`],  // fundraising contributions and gratuity charges are not sales (Toast shows them separately)
     ["drv_discount", 0, `CASE WHEN ${LIVE_CHECK_OF("check_id")} THEN coalesce((SELECT sum(d.discount_amount) FROM input.in_discount d WHERE ${SAME("d", "check_id")} AND d.item_id IS NULL AND d.modifier_id IS NULL AND ${LD("d")}),0) ELSE 0 END`],
   ],
   drv_items: [
@@ -51,7 +60,7 @@ const CALC = {
     ["drv_countable_quantity", 0, `CASE WHEN ${COUNT_ITEM_OF("item_id")} THEN t.item_quantity ELSE 0 END`],
     ["drv_countable_tax_amount", 0, `CASE WHEN ${COUNT_ITEM_OF("item_id")} THEN coalesce((SELECT sum(tx.tax_amount) FROM input.in_tax tx WHERE ${ITEM_TAXES("tx")}),0) ELSE 0 END`],
     ["drv_is_open_item", 0, `CASE WHEN t.item_type='OPEN_ITEM' THEN 1 ELSE 0 END`],
-    ["drv_sales_status", 0, `CASE WHEN NOT ${LIVE_ITEM_OF("item_id")} THEN 'VOIDED' WHEN ${WASTE_OF("item_id")} THEN 'WASTE' WHEN t.item_is_deferred IS TRUE THEN 'DEFERRED' ELSE 'SOLD' END`],
+    ["drv_sales_status", 0, `CASE WHEN EXISTS (SELECT 1 FROM drv.h_deleted_order h WHERE h.store_location_id=t.store_location_id AND h.order_id=t.order_id) THEN 'DELETED' WHEN NOT ${LIVE_ITEM_OF("item_id")} THEN 'VOIDED' WHEN ${WASTE_OF("item_id")} THEN 'WASTE' WHEN t.item_is_deferred IS TRUE THEN 'DEFERRED' ELSE 'SOLD' END`],
     ["drv_net_sales", 1, `t.drv_gross_sales - t.drv_discount`],
     // item_unit_price is present on every line in this data; the "line has no price" pool-allocation branch is not needed (0).
     ["drv_check_discount_allocation", 1, `CASE WHEN NOT ${COUNT_ITEM_OF("item_id")} THEN 0 WHEN t.item_unit_price IS NOT NULL THEN round(t.item_price_before_discount - t.item_unit_price - t.drv_discount, 2) ELSE 0 END`],
@@ -70,7 +79,7 @@ const CALC = {
     ["drv_sales_status", 0, `CASE WHEN t.is_voided IS TRUE THEN 'VOIDED' ELSE (SELECT di.drv_sales_status FROM drv.drv_items di WHERE di.store_location_id=t.store_location_id AND di.item_id=t.item_id) END`],
   ],
   drv_payment: [
-    ["drv_tips", 0, `CASE WHEN t.payment_status='CAPTURED' THEN t.payment_tip_amount ELSE 0 END`],
+    ["drv_tips", 0, `CASE WHEN t.payment_status IN ('CAPTURED','AUTHORIZED') THEN t.payment_tip_amount ELSE 0 END`],  // gift-card payments are AUTHORIZED and carry tips (Toast counts them)
     ["drv_refund_net", 0, `CASE WHEN t.payment_status IS DISTINCT FROM 'VOIDED' AND t.payment_refund_amount IS NOT NULL THEN t.payment_refund_amount ELSE 0 END`],
     ["drv_tip_refund", 0, `CASE WHEN t.payment_status IS DISTINCT FROM 'VOIDED' AND t.payment_refund_amount IS NOT NULL THEN t.payment_refund_tip_amount ELSE 0 END`],
     ["drv_is_captured", 0, `CASE WHEN t.payment_status='CAPTURED' THEN 1 ELSE 0 END`],
@@ -110,6 +119,7 @@ const CALC = {
     ["drv_order_counted", 0, `CASE WHEN EXISTS (SELECT 1 FROM drv.h_live_order h WHERE ${SAME("h", "order_id")}) AND t.guest_count>=1 THEN 1 ELSE 0 END`],
     ["drv_order_day_of_week", 0, `trim(to_char(to_date(t.order_business_date::text,'YYYYMMDD'),'Day'))`],
     ["drv_hour_order_opened_at", 0, `extract(hour FROM (t.order_opened_at AT TIME ZONE t.store_timezone))::int`],
+    ["drv_turn_seconds", 0, `extract(epoch FROM (t.order_paid_at - t.order_opened_at))`],
     ["drv_gross_sales", 0, `coalesce((SELECT sum(x.drv_gross_sales) FROM drv.drv_items x WHERE ${SAME("x", "order_id")}),0)`],
     ["drv_item_discount_total", 0, `coalesce((SELECT sum(x.drv_discount) FROM drv.drv_items x WHERE ${SAME("x", "order_id")}),0)`],
     ["_chk_disc", 0, `coalesce((SELECT sum(x.drv_discount) FROM drv.drv_check x WHERE ${SAME("x", "order_id")}),0)`],
@@ -121,7 +131,9 @@ const CALC = {
     ["drv_has_voided_item", 0, `CASE WHEN EXISTS (SELECT 1 FROM input.in_items i WHERE ${SAME("i", "order_id")} AND i.is_item_voided IS TRUE) THEN 1 ELSE 0 END`],
     ["drv_unpaid_amount", 0, `coalesce((SELECT sum(c.check_total_amount - coalesce((SELECT sum(p.payment_amount + coalesce(p.payment_tip_amount,0)) FROM input.in_payment p WHERE p.store_location_id=c.store_location_id AND p.check_id=c.check_id AND ${LIVE_PAY("p")}),0))
       FROM input.in_check c JOIN drv.h_live_check h ON h.store_location_id=c.store_location_id AND h.check_id=c.check_id WHERE ${SAME("c", "order_id")} AND c.check_payment_status='OPEN'),0)`],  // balance still owed (schema text: whole open check total)
-    ["drv_discount_amount_total", 1, `t._chk_disc + t.drv_item_discount_total`],
+    // Toast caps a discount at the item price (a 100% check discount plus a rewards credit cannot take an item below zero), so the order total is the
+    // item-level amounts (item discount + share of the check discount, which stop at the price), not the raw sum of the applied discounts
+    ["drv_discount_amount_total", 1, `coalesce((SELECT sum(x.drv_discount_incl_check_share) FROM drv.drv_items x WHERE ${SAME("x", "order_id")}),0)`],
     ["drv_net_sales", 2, `t.drv_gross_sales - t.drv_discount_amount_total - t.drv_refund_amount`],
   ],
 };
@@ -154,7 +166,8 @@ async function main() {
 
   // helper sets for the shared rules
   await pool.query(`
-    CREATE TABLE drv.h_live_order AS SELECT store_location_id, order_id FROM input.in_order WHERE is_order_voided IS NOT TRUE;
+    CREATE TABLE drv.h_live_order AS SELECT store_location_id, order_id FROM input.in_order WHERE is_order_voided IS NOT TRUE AND is_order_deleted IS NOT TRUE;  -- a deleted order (Toast flag) is not an order: Toast leaves it out of the order and guest counts
+    CREATE TABLE drv.h_deleted_order AS SELECT store_location_id, order_id FROM input.in_order WHERE is_order_deleted IS TRUE;
     CREATE TABLE drv.h_live_check AS SELECT c.store_location_id, c.check_id, c.order_id FROM input.in_check c
       JOIN drv.h_live_order o ON o.store_location_id=c.store_location_id AND o.order_id=c.order_id
       WHERE c.is_check_voided IS NOT TRUE AND c.is_check_deleted IS NOT TRUE;
@@ -168,7 +181,7 @@ async function main() {
         AND NOT EXISTS (SELECT 1 FROM drv.h_waste_item w WHERE w.store_location_id=li.store_location_id AND w.item_id=li.item_id);
   `);
 
-  for (const h of ["h_live_order:order_id", "h_live_check:check_id", "h_waste_item:item_id", "h_live_item:item_id", "h_countable_item:item_id"]) {
+  for (const h of ["h_deleted_order:order_id", "h_live_order:order_id", "h_live_check:check_id", "h_waste_item:item_id", "h_live_item:item_id", "h_countable_item:item_id"]) {
     const [t, c] = h.split(":"); await pool.query(`CREATE INDEX ON drv.${t} (store_location_id, ${c})`);
   }
   const ORDER = ["drv_check", "drv_items", "drv_service_charge", "drv_payment", "drv_tax", "drv_modifier", "drv_discount", "drv_order"];
@@ -221,7 +234,24 @@ async function main() {
         // the same option in the other stores, so fall back to any store's row for that id (own store always wins)
         joins.push(`LEFT JOIN (SELECT DISTINCT ON (${q(g.rcol)}::text) ${q(g.rcol)}::text AS k, ${g.cols.map((x) => `${q(x.src)} AS ${q(x.out)}`).join(", ")}
           FROM input.${g.stab} ORDER BY ${q(g.rcol)}::text, store_location_id) f${ji} ON f${ji}.k=t0.${q(g.lcol)}::text`);
-        for (const x of g.cols) sel.push(`coalesce(j${ji}.${q(x.out)}, f${ji}.${q(x.out)}) AS ${q(x.out)}`);
+        const dv = DINING_OPTION_OVERRIDES.map(([i, n]) => `('${i}','${n.replace(/'/g, "''")}')`).join(",");
+        for (const x of g.cols) sel.push(x.out === "dining_option_name" && dv
+          ? `coalesce(j${ji}.${q(x.out)}, f${ji}.${q(x.out)}, (SELECT o.n FROM (VALUES ${dv}) o(i,n) WHERE o.i=t0.${q(g.lcol)}::text)) AS ${q(x.out)}`
+          : `coalesce(j${ji}.${q(x.out)}, f${ji}.${q(x.out)}) AS ${q(x.out)}`);
+        continue;
+      }
+      if (g.stab === "in_config_alt_payment_type" && PAYMENT_TYPE_OVERRIDES.length) {
+        const pv = PAYMENT_TYPE_OVERRIDES.map(([i, n]) => `('${i}','${n.replace(/'/g, "''")}')`).join(",");
+        for (const x of g.cols) sel.push(x.out === "other_payment_name"
+          ? `coalesce(j${ji}.${q(x.out)}, (SELECT o.n FROM (VALUES ${pv}) o(i,n) WHERE o.i=t0.${q(g.lcol)}::text)) AS ${q(x.out)}`
+          : `j${ji}.${q(x.out)} AS ${q(x.out)}`);
+        continue;
+      }
+      if (g.stab === "in_config_sales_category" && SALES_CAT_OVERRIDES.length) {
+        const vals = SALES_CAT_OVERRIDES.map(([i, n]) => `('${i}','${n.replace(/'/g, "''")}')`).join(",");
+        for (const x of g.cols) sel.push(x.out === "sales_category_name"
+          ? `coalesce(j${ji}.${q(x.out)}, (SELECT o.n FROM (VALUES ${vals}) o(i,n) WHERE o.i=t0.${q(g.lcol)}::text)) AS ${q(x.out)}`
+          : `j${ji}.${q(x.out)} AS ${q(x.out)}`);
         continue;
       }
       for (const x of g.cols) sel.push(`j${ji}.${q(x.out)} AS ${q(x.out)}`);

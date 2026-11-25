@@ -916,6 +916,16 @@ models:
     - dbt_utils.accepted_range:
         min_value: 0
         max_value: 23
+  - name: drv_turn_seconds
+    description: 'Calculation: SECONDS BETWEEN o.order_opened_at AND o.order_paid_at  -- NULL when the order has no paid time; zero or negative values kept (Toast turn time)'
+    data_type: NUMERIC
+    meta:
+      kind: calculated drv_
+      position: 85.5
+      calculation: SECONDS BETWEEN o.order_opened_at AND o.order_paid_at  -- NULL when the order has no paid time; zero or negative values kept (Toast turn time)
+      tables_used: in_order
+      row_grain: order
+      used_by_semantic: SEM_order_header
   - name: drv_gross_sales
     description: 'Add up the menu price of everything really sold on the order, before any discount. Calculation: SUM(drv_items.drv_gross_sales) WHERE drv_items.order_id = o.order_id'
     data_type: NUMERIC
@@ -2522,6 +2532,14 @@ models:
       kind: input
       source: in_service_charge.check_service_charge_category
       position: 49
+      input_type: TEXT
+  - name: check_service_charge_name
+    description: The name of this service charge as written on the order itself. Used when the charge's setup record no longer exists. | copied from the input table
+    data_type: STRING
+    meta:
+      kind: input
+      source: in_service_charge.check_service_charge_name
+      position: 49.5
       input_type: TEXT
   - name: service_charge_id
     description: A unique code that names the service-charge record behind this applied charge. It never changes and is never reused, so it is safe to match on. | copied from the input table

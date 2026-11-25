@@ -19,7 +19,7 @@ async function main() {
 
   // ------------------------------------------------------------------ Sales Summary
   const ord = (await Q(`SELECT sum(order_count)::int orders, sum(guest_count)::int guests, sum(gross_sales) gross, sum(discount_amount) disc, sum(refund_amount) refunds, sum(net_sales) net,
-      sum(tax_amount) tax, sum(service_charge_amount) svc, sum(gratuity_amount) grat, sum(turn_time_seconds) tsec, sum(turn_time_orders) tord
+      sum(tax_amount) - sum(tax_refund_amount) tax, sum(service_charge_amount) svc, sum(gratuity_amount) gratc, sum(fundraising_amount) fund, sum(turn_time_seconds) tsec, sum(turn_time_orders) tord
       FROM output.agg_order_daily WHERE business_date=$1`))[0];
   const pay = (await Q(`SELECT sum(payment_count)::int cnt, sum(amount) amt, sum(tips) tips, sum(gratuity) grat, sum(paid_in_amount) paid_in FROM output.agg_payment_daily WHERE business_date=$1 AND row_kind='PAID'`))[0];
   const payOrd = (await Q(`SELECT sum(payment_count)::int cnt, sum(amount) amt FROM output.agg_payment_daily WHERE business_date=$1 AND row_kind='ORDER_DATE'`))[0];
@@ -27,26 +27,27 @@ async function main() {
   const lab = (await Q(`SELECT sum(tips_withheld) w FROM output.agg_labor_daily WHERE business_date=$1`))[0];
   const gross = r2(ord.gross) + r2(ord.svc), net = r2(ord.net) + r2(ord.svc);
 
-  sheets.ss.push(["Revenue summary", ["Net sales", "Gratuity", "Tax amount", "Fundraising Contributions", "Fundraising Contribution Refunds", "Cash rounding", "Tips", "Deferred (gift cards)", "Deferred (house accounts)", "Deferred (other)", "deferredTaxAmount", "Paid in total", "Total"],
-    [[r2(net), r2(pay.grat), r2(ord.tax), null, null, null, r2(pay.tips), null, null, null, 0, r2(pay.paid_in), r2(net + r2(pay.grat) + r2(ord.tax) + r2(pay.tips) + r2(pay.paid_in))]]]);
-  sheets.ss.push(["Net sales summary", ["Gross sales", "Sales discounts", "Sales refunds", "Net sales"], [[r2(gross), -r2(ord.disc), r2(ord.refunds), r2(net)]]]);
   const tipsTot = r2(pay.tips) - r2(tipRef.tr);
+  const dfr = r2((await Q(`SELECT sum(deferred_amount) d FROM output.agg_item_daily WHERE business_date=$1`))[0].d);
+  sheets.ss.push(["Revenue summary", ["Net sales", "Gratuity", "Tax amount", "Fundraising Contributions", "Fundraising Contribution Refunds", "Cash rounding", "Tips", "Deferred (gift cards)", "Deferred (house accounts)", "Deferred (other)", "deferredTaxAmount", "Paid in total", "Total"],
+    [[r2(net), r2(ord.gratc), r2(ord.tax), r2(ord.fund), 0, null, r2(tipsTot), null, null, dfr || null, 0, r2(pay.paid_in), r2(net + r2(ord.gratc) + r2(ord.tax) + r2(ord.fund) + r2(tipsTot) + dfr + r2(pay.paid_in))]]]);
+  sheets.ss.push(["Net sales summary", ["Gross sales", "Sales discounts", "Sales refunds", "Net sales"], [[r2(gross), -r2(ord.disc), -r2(ord.refunds), r2(net)]]]);
   sheets.ss.push(["Tip summary", ["Tips collected", "Tips refunded", "Total tips", "Tips withheld", "Tips after withholding"],
-    [[r2(pay.tips), r2(tipRef.tr), r2(tipsTot), -r2(lab.w), r2(tipsTot - r2(lab.w))]]]);
+    [[r2(pay.tips), -r2(tipRef.tr), r2(tipsTot), -r2(lab.w), r2(tipsTot - r2(lab.w))]]]);
   const mode = (await Q(`SELECT max(service_mode_label) m FROM output.dim_location WHERE $1::text IS NOT NULL`))[0].m || "Quick Service";
   const smRow = [mode, r2(net), ord.guests, r2(net / ord.guests), payOrd.cnt, r2(payOrd.amt / payOrd.cnt), ord.orders, r2(net / ord.orders), r2(ord.tsec / 60 / ord.orders)];
   sheets.ss.push(["Service mode summary", ["Service mode", "Net sales", "Total guests", "Avg/Guest", "Total payments", "Avg/Payment", "Total orders", "Avg/Order", "Turn time (minutes)"],
     [smRow, ["Total", ...smRow.slice(1)]]]);
 
   // payments summary (by paid date, live payments)
-  const pr = await Q(`SELECT t.payment_type, coalesce(t.payment_sub_type_label,'') sub, sum(a.payment_count)::int cnt, sum(a.amount) amt, sum(a.tips) tips, sum(a.gratuity) grat, sum(a.tax_amount) tax,
+  const pr = await Q(`SELECT t.payment_type, coalesce(t.payment_sub_type_label,'') sub, sum(a.payment_count)::int cnt, sum(a.amount) amt, sum(a.tips) tips, sum(a.gratuity) grat, sum(a.tax_amount) FILTER (WHERE a.row_kind='PAID') tax,
       sum(a.refunds) refunds, sum(a.tip_refunds) tref FROM output.agg_payment_daily a JOIN output.dim_tender t ON t.tender_key=a.tender_key AND t.tenant_id=a.tenant_id
-      WHERE a.business_date=$1 AND a.row_kind='PAID' AND t.payment_status IN ('CAPTURED','AUTHORIZED') GROUP BY 1,2`);
+      WHERE a.business_date=$1 AND a.row_kind IN ('PAID','REFUND') AND t.payment_status IN ('CAPTURED','AUTHORIZED') GROUP BY 1,2`);
   const od = await Q(`SELECT t.payment_type, coalesce(t.payment_sub_type_label,'') sub, sum(a.amount) amt FROM output.agg_payment_daily a JOIN output.dim_tender t ON t.tender_key=a.tender_key AND t.tenant_id=a.tenant_id
       WHERE a.business_date=$1 AND a.row_kind='ORDER_DATE' AND t.payment_status IN ('CAPTURED','AUTHORIZED') GROUP BY 1,2`);
   const odAmt = (t, sub) => od.filter((x) => x.payment_type === t && (sub === null || x.sub === sub)).reduce((s, x) => s + +x.amt, 0);
   const types = ["Cash", "Credit/debit", "Gift Card", "Other"], prow = [];
-  const mk = (t, s, x) => { const den = t === "Total" ? od.reduce((a, y) => a + +y.amt, 0) : odAmt(t, s === "" ? null : s); return [t, s, x.cnt, r2(x.amt), r2(x.tips), r2(x.grat), r2(x.tax), r2(x.refunds), r2(x.tref), r2(x.tips), r2(x.amt) + r2(x.tips) + r2(x.grat), den > 0 ? Math.round(((r2(x.tips) + r2(x.grat)) / den) * 1000) / 10 : null]; };
+  const mk = (t, s, x) => { const den = t === "Total" ? od.reduce((a, y) => a + +y.amt, 0) : odAmt(t, s === "" ? null : s); return [t, s, x.cnt, r2(x.amt), r2(x.tips), r2(x.grat), r2(x.tax), -(r2(x.refunds) + r2(x.tref)), -r2(x.tref), r2(x.tips) - r2(x.tref), r2(x.amt) + r2(x.tips) + r2(x.grat) - (r2(x.refunds) + r2(x.tref)), den > 0 ? Math.round(((r2(x.tips) + r2(x.grat)) / den) * 1000) / 10 : null]; };
   const sum = (rows) => rows.reduce((a, x) => ({ cnt: a.cnt + x.cnt, amt: a.amt + +x.amt, tips: a.tips + +x.tips, grat: a.grat + +x.grat, tax: a.tax + +x.tax, refunds: a.refunds + +x.refunds, tref: a.tref + +x.tref }), { cnt: 0, amt: 0, tips: 0, grat: 0, tax: 0, refunds: 0, tref: 0 });
   for (const t of types) {
     const rs = pr.filter((x) => x.payment_type === t).sort((a, b) => a.sub.localeCompare(b.sub));
@@ -57,17 +58,20 @@ async function main() {
   sheets.ss.push(["Payments summary", ["Payment type", "Payment sub type", "Count", "Amount", "Tips", "Grat", "Tax amount", "Refunds", "Tip refunds", "Legacy tips", "Total", "Tips/Grat %"], prow]);
 
   // sales category summary
-  const cat = await Q(`SELECT s.sales_category_name n, sum(a.qty_sold) items, sum(a.net_amount) net, sum(a.discount_amount) disc, sum(a.refund_amount) ref, sum(a.gross_amount) gross, sum(a.tax_amount) tax
+  const cat = await Q(`SELECT s.sales_category_name n, sum(a.qty_sold) items, sum(a.net_amount) net, sum(a.discount_amount) disc, sum(a.refund_amount) ref, sum(a.gross_amount) gross, sum(a.tax_amount) - sum(a.tax_refund_amount) tax
       FROM output.agg_item_daily a JOIN output.dim_sales_category s ON s.sales_category_key=a.sales_category_key AND s.tenant_id=a.tenant_id WHERE a.business_date=$1 GROUP BY 1`);
-  const chg = (await Q(`SELECT sum(charge_count)::int n, sum(charge_amount) amt FROM output.agg_charge_daily WHERE business_date=$1`))[0];
-  const crow = cat.filter((x) => +x.items > 0 || +x.gross !== 0).map((x) => [x.n, +x.items, r2(x.net), r2(x.disc), r2(x.ref), r2(x.gross), r2(x.tax)]);
-  crow.push(["Non-Grat Svc Charges", chg.n, r2(chg.amt), 0, 0, r2(chg.amt), 0]);
+  const chg = (await Q(`SELECT sum(a.charge_count)::int n, sum(a.charge_gross) g, sum(a.charge_refund_amount) r FROM output.agg_charge_daily a JOIN output.dim_service_charge s ON s.service_charge_key=a.service_charge_key AND s.tenant_id=a.tenant_id WHERE a.business_date=$1 AND NOT s.is_gratuity_charge`))[0];
+  const crow = cat.filter((x) => +x.items > 0 || +x.gross !== 0 || +x.ref !== 0).map((x) => [x.n, +x.items, r2(x.net), r2(x.disc), r2(x.ref), r2(x.gross), r2(x.tax)]);
+  crow.push(["Non-Grat Svc Charges", chg.n || 0, r2(r2(chg.g) - r2(chg.r)), 0, r2(chg.r), r2(chg.g), 0]);
+  // Toast's "Custom Amount Refunds": money refunded on a payment with no item or charge refund behind it (order-level refunds minus item and charge refunds)
+  const custom = r2(r2(ord.refunds) - cat.reduce((s, x) => s + r2(x.ref), 0) - r2(chg.r));
+  if (Math.abs(custom) > 0.005) crow.push(["Custom Amount Refunds", 0, -custom, 0, custom, 0, 0]);
   crow.sort((a, b) => a[0].localeCompare(b[0]));
   const tot = (rows) => ["Total", ...[1, 2, 3, 4, 5, 6].map((i) => r2(rows.reduce((s, r) => s + r[i], 0)))];
   sheets.ss.push(["Sales category summary", ["Sales category", "Items", "Net sales", "Discount amount", "Refund amount", "Gross sales", "Tax amount"], [...crow, tot(crow)]]);
 
   // revenue center summary
-  const rcq = await Q(`WITH o AS (SELECT r.revenue_center_name n, sum(a.net_sales) net, sum(a.discount_amount) disc, sum(a.refund_amount) ref, sum(a.gross_sales) gross, sum(a.tax_amount) tax, sum(a.service_charge_amount) svc
+  const rcq = await Q(`WITH o AS (SELECT r.revenue_center_name n, sum(a.net_sales) net, sum(a.discount_amount) disc, sum(a.refund_amount) ref, sum(a.gross_sales) gross, sum(a.tax_amount) - sum(a.tax_refund_amount) tax, sum(a.service_charge_amount) svc
         FROM output.agg_order_daily a JOIN output.dim_revenue_center r ON r.revenue_center_key=a.revenue_center_key AND r.tenant_id=a.tenant_id WHERE a.business_date=$1 GROUP BY 1),
       i AS (SELECT r.revenue_center_name n, sum(a.qty_sold) q FROM output.agg_item_daily a JOIN output.dim_revenue_center r ON r.revenue_center_key=a.revenue_center_key AND r.tenant_id=a.tenant_id WHERE a.business_date=$1 GROUP BY 1)
       SELECT o.*, coalesce(i.q,0) items FROM o LEFT JOIN i USING (n) ORDER BY n`);
@@ -75,15 +79,16 @@ async function main() {
   sheets.ss.push(["Revenue center summary", ["Revenue center", "Items", "Net sales", "Discount amount", "Refund amount", "Gross sales", "Tax amount"], [...rcr, tot(rcr)]]);
 
   // dining options summary
-  const dq = await Q(`SELECT c.dining_option_name n, sum(a.order_count)::int orders, sum(a.net_sales)+sum(a.service_charge_amount) net, sum(a.discount_amount) disc, sum(a.gross_sales)+sum(a.service_charge_amount) gross, sum(a.tax_amount) tax
+  const dq = await Q(`SELECT c.dining_option_name n, sum(a.order_count)::int orders, sum(a.net_sales)+sum(a.service_charge_amount) net, sum(a.discount_amount) disc, sum(a.gross_sales)+sum(a.service_charge_amount) gross, sum(a.tax_amount) - sum(a.tax_refund_amount) tax
       FROM output.agg_order_daily a JOIN output.dim_channel c ON c.channel_key=a.channel_key AND c.tenant_id=a.tenant_id WHERE a.business_date=$1 GROUP BY 1 ORDER BY 1`);
-  const dr = dq.map((x) => [x.n, x.orders, r2(x.net), r2(x.disc), r2(x.gross), r2(x.tax)]);
+  const dr = dq.map((x) => [x.n === "UNKNOWN" ? "No Dining Option" : x.n, x.orders, r2(x.net), r2(x.disc), r2(x.gross), r2(x.tax)]);
   sheets.ss.push(["Dining options summary", ["Dining option", "Orders", "Net sales", "Discount amount", "Gross sales", "Tax amount"], [...dr, ["Total", ...[1, 2, 3, 4, 5].map((i) => r2(dr.reduce((s, r) => s + r[i], 0)))]]]);
 
   // tax summary
-  const tq = await Q(`SELECT t.tax_display_name n, sum(a.tax_amount) tax, sum(a.taxable_amount) taxable FROM output.agg_tax_daily a JOIN output.dim_tax_authority t ON t.tax_key=a.tax_key AND t.tenant_id=a.tenant_id WHERE a.business_date=$1 GROUP BY 1`);
+  const tq = await Q(`SELECT t.tax_display_name n, sum(a.net_tax_amount) tax, sum(a.taxable_amount) taxable FROM output.agg_tax_daily a JOIN output.dim_tax_authority t ON t.tax_key=a.tax_key AND t.tenant_id=a.tenant_id WHERE a.business_date=$1 GROUP BY 1`);
   const trows = tq.sort((a, b) => (/facilitator/i.test(a.n) ? 1 : 0) - (/facilitator/i.test(b.n) ? 1 : 0)).map((x) => [x.n, r2(x.tax), r2(x.taxable)]);
-  trows.splice(trows.findIndex((r) => /facilitator/i.test(r[0])) < 0 ? trows.length : trows.findIndex((r) => /facilitator/i.test(r[0])), 0, ["Non Taxable", 0, 0]);
+  const nonTax = r2((await Q(`SELECT sum(nontaxable_amount) v FROM output.agg_item_daily WHERE business_date=$1`))[0].v);
+  trows.splice(trows.findIndex((r) => /facilitator/i.test(r[0])) < 0 ? trows.length : trows.findIndex((r) => /facilitator/i.test(r[0])), 0, ["Non Taxable", 0, nonTax]);
   sheets.ss.push(["Tax summary", ["Tax rate", "Tax amount", "Taxable amount"], trows]);
 
   // service charge summary
@@ -100,7 +105,7 @@ async function main() {
   }
 
   // daypart
-  const dp = await Q(`SELECT d.service_window_name n, sum(a.order_count)::int orders, sum(a.net_sales)+sum(a.service_charge_amount) net, sum(a.discount_amount) disc, sum(a.refund_amount) ref, sum(a.gross_sales)+sum(a.service_charge_amount) gross, sum(a.tax_amount) tax
+  const dp = await Q(`SELECT d.service_window_name n, sum(a.order_count)::int orders, sum(a.net_sales)+sum(a.service_charge_amount) net, sum(a.discount_amount) disc, sum(a.refund_amount) + sum(a.tax_refund_amount) ref, sum(a.gross_sales)+sum(a.service_charge_amount) gross, sum(a.tax_amount) - sum(a.tax_refund_amount) tax
       FROM output.agg_order_daily a JOIN output.dim_daypart d ON d.daypart_key=a.daypart_key AND d.tenant_id=a.tenant_id WHERE a.business_date=$1 GROUP BY 1 ORDER BY 1`);
   const dpr = dp.map((x) => [x.n, x.orders, r2(x.net), r2(x.disc), r2(x.ref), r2(x.gross), r2(x.tax)]);
   sheets.ss.push(["Service Daypart summary", ["Service / day part", "Orders", "Net sales", "Discount amount", "Refund amount", "Gross sales", "Tax amount"], [...dpr, ["Total", ...[1, 2, 3, 4, 5, 6].map((i) => r2(dpr.reduce((s, r) => s + r[i], 0)))]]]);
@@ -108,10 +113,10 @@ async function main() {
   // deferred / unpaid / void / cash
   const ex = await Q(`SELECT e.exception_type t, sum(a.amount) amt, sum(a.order_count)::int ord, sum(a.item_qty) qty FROM output.agg_exception_daily a JOIN output.dim_exception_type e ON e.exception_key=a.exception_key AND e.tenant_id=a.tenant_id WHERE a.business_date=$1 GROUP BY 1`);
   const E = (t) => ex.find((x) => x.t === t) || { amt: 0, ord: 0, qty: 0 };
-  sheets.ss.push(["Deferred summary", [], []]);
+  sheets.ss.push(["Deferred summary", ["Deferred type", "Gross amount", "Discounts", "Refunds", "Net amount"], dfr ? [["Deferred (other)", dfr, 0, 0, dfr]] : []]);
   sheets.ss.push(["Unpaid orders summary", ["Unpaid amount"], [[r2(E("UNPAID").amt)]]]);
-  const itemGross = (await Q(`SELECT sum(gross_amount) g FROM output.agg_item_daily WHERE business_date=$1`))[0].g;
-  sheets.ss.push(["Void summary", ["Void amount", "Void order count", "Void item count", "Void amount %"], [[r2(E("VOID").amt), E("VOID").ord, +E("VOID").qty, Math.round((r2(E("VOID").amt) / r2(itemGross)) * 1000) / 10]]]);
+  const vd = (await Q(`SELECT sum(void_amount) amt, sum(void_order_count)::int ord, sum(void_item_qty) qty FROM output.agg_void_daily WHERE business_date=$1`))[0];
+  sheets.ss.push(["Void summary", ["Void amount", "Void order count", "Void item count", "Void amount %"], [[r2(vd.amt), +vd.ord, +vd.qty, Math.round((r2(E("VOID").amt) / r2(net)) * 1000) / 10]]]);
   sheets.ss.push(["Cash activity", [], []]);
   sheets.ss.push(["Cash summary", [], []]);
 

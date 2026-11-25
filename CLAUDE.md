@@ -91,6 +91,15 @@ Backfill: `node src/nightly.js --from 20251229 [--date YYYYMMDD]` - per fiscal p
 - Toast menu / menu group on the reports come **per sold line**, so the output `menu_item_key` = menu | menu group | item; modifier key = modifier | group.
 - `sem_labor` is one row per **time entry** (`shift_id` is empty for unscheduled clock-ins).
 - Overtime pay (`drv_overtime_pay`, `drv_total_pay`) is intentionally not built (customer-specific, not confirmed).
+**Toast-matching rules found in the Nov 2026 validation (each verified to the cent against Toast exports; quarterly and whole-range files in the parent folder):**
+- Fundraising charges (`serviceChargeCategory=FUNDRAISING_CAMPAIGN`) and gratuity charges are not sales; fundraising is its own column (`fundraising_amount`).
+- Discounts are capped at the item price (order discount = sum of item `drv_discount_incl_check_share`). Toast tax is net of refunded tax.
+- Deleted orders (`deleted:true`) are not orders and not voids. Void count = distinct orders with voided selections; void % = void amount / net sales. Charges on a voided order are not counted.
+- Payment-only refunds ("Custom Amount Refunds"): a refund of a WHOLE payment is left out of net sales only when the order has no voided item and the refund does not exceed what was sold (`drv_unpaid_amount >= 0`); every other payment-only refund is deducted. Helper tables `output._refd` (item/charge refunds) and `output._voidd` (voided items).
+- Payments summary: tax column is gross (PAID rows only); Refunds column = refunds incl. tax + tip refunds. Service Daypart refund = refund + refunded tax. Gift-card (`AUTHORIZED`) payments carry tips.
+- Turn time = paid time - opened time over live orders with a paid time, zero/negative included (`drv_turn_seconds`).
+- Names Toast's API no longer returns (deleted config) come from `schema/sales_category_overrides.csv`, `schema/dining_option_overrides.csv`, `schema/payment_type_overrides.csv` (id -> name, matched to Toast's own reports). The Toast config API has no archived/deleted option (tested), so these cannot be pulled.
+- Service-charge names for charges missing from config come from the order (`check_service_charge_name`).
 
 ## Assumptions to confirm with the owner
 - `channel_crosswalk` (dining option -> channel/partner) is **inferred** from names (rows marked `INFERRED`).
@@ -107,3 +116,13 @@ Auth: `POST /authentication/v1/authentication/login` (`TOAST_MACHINE_CLIENT`). E
 - Short, plain answers; state what was verified and what was not. Show numbers against Toast when reporting.
 - Scripts are plain Node (CommonJS); `pg`, `exceljs`, `js-yaml`, `dotenv`. Keep new scripts in `src/`, temp files out of the repo.
 - Re-running any stage must be safe (idempotent); never hand-edit data in `raw`.
+
+## Product Mix names for menu groups deleted from the Toast config (Nov 2026)
+- Items sold from menu groups that were later deleted have a menu_group_id but no name in the config (the API returns no archived/deleted config), so sem_order_items.menu_name / menu_group_name are NULL.
+  `schema/menu_group_overrides.csv` (menu_group_id, menu_group_name, menu_name) supplies them; derived by matching amounts to Toast's Product Mix export (e.g. group d60c35db = BYO Bowl in "NEW 3RD Party Menu (BOGO)", gross $43,734.83).
+  Loaded into `output.agg_product_mix_daily` (build_output.js) and into `output.ref_menu_group_override`, which the dashboard attachment queries also use. Add a row whenever a new unnamed group id shows up (check: `menu_name IS NULL AND menu_group_name IS NULL` in agg_product_mix_daily).
+- Toast "Void amt" in Product Mix = void_amount (after discount), not voided_gross_amount.
+- `ONLY=<table> node src/build_output.js` rebuilds just one output table (default drops and rebuilds the whole schema, ~35 min; agg_product_mix_daily alone ~15-25 min).
+- The dashboard caps its dates at the last raw.pipeline_runs row with status 'success'; a partial/failed backfill leaves it at an old date. Never insert pipeline_runs rows by hand - run `node src/nightly.js --date YYYYMMDD --skip-pull`.
+- Dashboard `/api/attachment-detail?start=&end=[&modifiers=1][&format=csv]` returns order_id, check_id, selection_id and parent_selection_id per line.
+- Validated against Toast (Nov 24 2026): 2026 Jan-Oct Product Mix Summary/menus/groups match to the cent; open: Fries/Loaded Fries/Sauce items (~$12.60 gross), Sales Summary payments-by-tender / dining / sales-by-day range layout.

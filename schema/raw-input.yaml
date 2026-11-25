@@ -188,6 +188,7 @@ in_service_charge:
     - {from: gratuity,                                   to: is_check_service_charge_gratuity,              type: BOOLEAN}
     - {from: takeout,                                    to: is_check_service_charge_applies_to_takeout,    type: BOOLEAN}
     - {from: serviceChargeCategory,                      to: check_service_charge_category,                 type: TEXT}
+    - {from: name,                                       to: check_service_charge_name,                     type: TEXT}   # the charge's own name on the order (used when its config entry no longer exists; Nov 2026 addition)
     - {from: serviceCharge.guid,                         to: service_charge_id,                             type: ID}
     - {from: serviceCharge.entityType,                   to: service_charge_entity_type,                    type: TEXT}
     - {from: serviceCharge.externalId,                   to: service_charge_external_id,                    type: ID}

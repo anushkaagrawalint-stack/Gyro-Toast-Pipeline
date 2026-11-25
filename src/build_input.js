@@ -162,6 +162,9 @@ async function main() {
     if (dup.length) throw new Error(`${t}: duplicate column names ${[...new Set(dup)]}`);
     colsOf[t] = SPEC[t].columns.map((c) => ({ name: colName(c.to), type: c.type }));
     await pool.query(`CREATE TABLE IF NOT EXISTS "input"."${t}" (${colsOf[t].map((c) => `"${c.name}" ${DDL[c.type]}`).join(", ")})`);
+    // a column added to the mapping after the table was first created (CREATE IF NOT EXISTS never adds it); NULL for older rows until they are rebuilt
+    const present = new Set((await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='input' AND table_name=$1", [t])).rows.map((r) => r.column_name));
+    for (const c of colsOf[t]) if (!present.has(c.name)) { await pool.query(`ALTER TABLE "input"."${t}" ADD COLUMN "${c.name}" ${DDL[c.type]}`); console.log(`input.${t}: added column ${c.name}`); }
     await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS "${t}_key" ON "input"."${t}" (${SPEC[t].key.map((k) => `"${k}"`).join(",")}) NULLS NOT DISTINCT`);
     if (ORDER_TABLES.includes(t)) await pool.query(`CREATE INDEX IF NOT EXISTS "${t}_order" ON "input"."${t}" (order_id)`);
   }

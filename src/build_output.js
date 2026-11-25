@@ -7,6 +7,10 @@ const { Pool } = require("pg");
 const FISCAL_ROWS = require("fs").readFileSync(require("path").join(__dirname, "../schema/fiscal_calendar.csv"), "utf8").trim().split("\n").slice(1).map((l) => l.split(","));
 const FISCAL_VALUES = FISCAL_ROWS.map((r) => `(${+r[0]},${+r[1]},'${r[2]}'::date,'${r[3]}'::date,${+r[4]},${+r[5]},${+r[6]})`).join(",");
 
+// menu groups deleted from the Toast config (id no longer returned by the API): id -> group name / menu name as shown in Toast's Product Mix (schema/menu_group_overrides.csv)
+const MGO_VALUES = require("fs").readFileSync(require("path").join(__dirname, "../schema/menu_group_overrides.csv"), "utf8").trim().split("\n").slice(1)
+  .map((l) => l.split(",")).map(([i, g, m]) => `('${i}',${g ? `'${g.replace(/'/g, "''")}'` : "NULL"},'${m.replace(/'/g, "''")}')`).join(",");
+
 const K = (t, c) => `output.k(${t}, ${c})`;
 const D = (x) => `to_date(${x}::text,'YYYYMMDD')`;
 const SC = (a = "i") => `coalesce(${a}.sales_category_name,'No Sales Category Assigned')`;
@@ -21,6 +25,13 @@ const STEPS = [
   ["fn k", `CREATE FUNCTION output.k(t text, c text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT md5(coalesce(t,'')||'|'||coalesce(nullif(c,''),'UNKNOWN')) $$`],
   ["_ord (one row per order)", `CREATE TABLE output._ord AS SELECT DISTINCT ON (store_location_id, order_id) h.*, ${D("h.order_business_date")} AS bd
      FROM sem.sem_order_header h ORDER BY store_location_id, order_id, nullif(h.source_array_index,'')::int NULLS FIRST`],
+  ["_refd (orders with an item or service-charge refund)", `CREATE TABLE output._refd AS
+     SELECT DISTINCT store_location_id, order_id FROM sem.sem_order_items WHERE row_type='item' AND coalesce(items_refund_amount,0) > 0
+     UNION SELECT DISTINCT store_location_id, order_id FROM sem.sem_order_header WHERE coalesce(service_charge_refund_amount,0) > 0`],
+  ["_refd index", `CREATE INDEX ON output._refd (store_location_id, order_id)`],
+  ["_voidd (orders with a voided item)", `CREATE TABLE output._voidd AS
+     SELECT DISTINCT store_location_id, order_id FROM sem.sem_order_items WHERE row_type='item' AND drv_sales_status='VOIDED'`],
+  ["_voidd index", `CREATE INDEX ON output._voidd (store_location_id, order_id)`],
 
   // ---------------------------------------------------------------- reference tables
   ["location_attributes", `CREATE TABLE output.location_attributes AS SELECT DISTINCT tenant_id, store_location_id, store_location_id AS store_name,
@@ -82,9 +93,9 @@ const STEPS = [
   ["dim_service_charge", `CREATE TABLE output.dim_service_charge AS SELECT ${K("tenant_id", "code")} AS service_charge_key, tenant_id, code AS service_charge_code,
       nm AS service_charge_name, ty AS service_charge_type, g AS is_gratuity_charge, CASE WHEN g THEN 'Y' ELSE 'N' END AS is_gratuity_code,
       t AS is_taxable_charge, CASE WHEN t THEN 'Y' ELSE 'N' END AS is_taxable_code FROM (
-      SELECT DISTINCT tenant_id, config_service_charge_service_charge_name AS nm, service_charge_type AS ty, coalesce(is_gratuity_charge,false) AS g, coalesce(is_taxable_charge,false) AS t,
-        coalesce(config_service_charge_service_charge_name,'')||'|'||coalesce(service_charge_type,'')||'|'||coalesce(is_gratuity_charge,false)::text||'|'||coalesce(is_taxable_charge,false)::text AS code
-      FROM sem.sem_order_header WHERE source_array_index IS NOT NULL) x`],
+      SELECT DISTINCT tenant_id, coalesce(config_service_charge_service_charge_name, check_service_charge_name) AS nm, service_charge_type AS ty, coalesce(is_gratuity_charge,false) AS g, coalesce(is_taxable_charge,false) AS t,
+        coalesce(coalesce(config_service_charge_service_charge_name, check_service_charge_name),'')||'|'||coalesce(service_charge_type,'')||'|'||coalesce(is_gratuity_charge,false)::text||'|'||coalesce(is_taxable_charge,false)::text AS code
+      FROM sem.sem_order_header WHERE source_array_index IS NOT NULL AND check_service_charge_category IS DISTINCT FROM 'FUNDRAISING_CAMPAIGN') x`],
   ["dim_tax_authority", `CREATE TABLE output.dim_tax_authority AS SELECT ${K("tenant_id", "code")} AS tax_key, tenant_id,
       CASE WHEN rem THEN 'MARKETPLACE_FACILITATOR' WHEN tax_name ~* 'facilitator' THEN 'MARKETPLACE_FACILITATOR' ELSE 'SALES_TAX' END AS tax_kind, tax_name, CASE WHEN tax_name ~* 'facilitator' THEN 'Marketplace facilitator tax - ' || (CASE WHEN rem THEN 'Remitted by marketplace' ELSE 'Remitted by restaurant' END) ELSE tax_name END AS tax_display_name,
       tax_rate, coalesce(tax_rate::text,'') AS tax_rate_code, CASE WHEN tax_rate IS NULL THEN 'n/a' ELSE round(tax_rate*100,2)||'%' END AS tax_rate_label,
@@ -109,16 +120,17 @@ const STEPS = [
   // ---------------------------------------------------------------- daily aggregates
   ["agg_order_daily", `CREATE TABLE output.agg_order_daily AS
     WITH items AS (SELECT store_location_id, order_id, sum(drv_countable_quantity) q FROM sem.sem_order_items WHERE row_type='item' GROUP BY 1,2),
-    chg AS (SELECT store_location_id, order_id, sum(CASE WHEN is_gratuity_charge THEN drv_live_charge_amount ELSE 0 END) grat FROM sem.sem_order_header WHERE source_array_index IS NOT NULL GROUP BY 1,2),
+    chg AS (SELECT store_location_id, order_id, sum(CASE WHEN is_gratuity_charge THEN drv_live_charge_amount ELSE 0 END) grat, sum(CASE WHEN check_service_charge_category='FUNDRAISING_CAMPAIGN' THEN drv_live_charge_amount ELSE 0 END) fund FROM sem.sem_order_header WHERE source_array_index IS NOT NULL GROUP BY 1,2),
     sale AS (SELECT o.tenant_id, o.store_location_id, o.bd AS business_date, o.drv_hour_order_opened_at::bigint AS order_hour,
         ${K("o.tenant_id", "o.dining_option_name")} AS channel_key, ${K("o.tenant_id", "o.revenue_center_name")} AS revenue_center_key,
         ${K("o.tenant_id", "o.service_window_name")} AS daypart_key, ${K("o.tenant_id", "o.order_source")} AS order_source_key,
         count(*) FILTER (WHERE o.drv_order_counted=1) AS order_count, coalesce(sum(o.guest_count) FILTER (WHERE o.drv_order_counted=1),0)::bigint AS guest_count,
         sum(o.drv_gross_sales) AS gross_sales, sum(o.drv_discount_amount_total) AS discount_amount, 0::numeric AS refund_amount,
         sum(o.drv_gross_sales - o.drv_discount_amount_total) AS net_sales, sum(o.drv_tax_amount_total) AS tax_amount, 0::numeric AS tax_refund_amount,
-        sum(o.drv_service_charge_total) AS service_charge_amount, coalesce(sum(c.grat),0) AS gratuity_amount, coalesce(sum(i.q),0) AS item_qty,
-        coalesce(sum(o.order_duration_seconds) FILTER (WHERE o.drv_order_counted=1 AND o.order_duration_seconds>0),0)::bigint AS turn_time_seconds,
-        count(*) FILTER (WHERE o.drv_order_counted=1 AND o.order_duration_seconds>0) AS turn_time_orders,
+        sum(o.drv_service_charge_total) AS service_charge_amount, coalesce(sum(c.grat),0) AS gratuity_amount, coalesce(sum(c.fund),0) AS fundraising_amount, coalesce(sum(i.q),0) AS item_qty,
+        -- Toast's turn time = paid time - opened time, over live orders that have a paid time (zero/negative durations included)
+        coalesce(sum(o.drv_turn_seconds) FILTER (WHERE o.drv_order_counted=1 AND o.drv_turn_seconds IS NOT NULL),0)::bigint AS turn_time_seconds,
+        count(*) FILTER (WHERE o.drv_order_counted=1 AND o.drv_turn_seconds IS NOT NULL) AS turn_time_orders,
         coalesce(sum(o.drv_has_voided_item) FILTER (WHERE o.is_order_voided IS NOT TRUE),0)::bigint AS voided_item_orders
       FROM output._ord o LEFT JOIN items i USING (store_location_id, order_id) LEFT JOIN chg c USING (store_location_id, order_id)
       GROUP BY 1,2,3,4,5,6,7,8),
@@ -126,13 +138,18 @@ const STEPS = [
         ${K("p.tenant_id", "o.dining_option_name")} AS channel_key, ${K("p.tenant_id", "o.revenue_center_name")} AS revenue_center_key,
         ${K("p.tenant_id", "o.service_window_name")} AS daypart_key, ${K("p.tenant_id", "o.order_source")} AS order_source_key,
         0::bigint AS order_count, 0::bigint AS guest_count, 0::numeric AS gross_sales, 0::numeric AS discount_amount, sum(p.drv_refund_net_of_tax) AS refund_amount,
-        -sum(p.drv_refund_net_of_tax) AS net_sales, 0::numeric AS tax_amount, sum(p.drv_refund_tax_amount) AS tax_refund_amount, 0::numeric AS service_charge_amount, 0::numeric AS gratuity_amount,
+        -sum(p.drv_refund_net_of_tax) AS net_sales, 0::numeric AS tax_amount, sum(p.drv_refund_tax_amount) AS tax_refund_amount, 0::numeric AS service_charge_amount, 0::numeric AS gratuity_amount, 0::numeric AS fundraising_amount,
         0::numeric AS item_qty, 0::bigint AS turn_time_seconds, 0::bigint AS turn_time_orders, 0::bigint AS voided_item_orders
       FROM sem.sem_order_payments p JOIN output._ord o ON o.store_location_id=p.store_location_id AND o.order_id=p.order_id
-      WHERE p.payment_refund_business_date IS NOT NULL GROUP BY 1,2,3,4,5,6,7,8)
+      WHERE p.payment_refund_business_date IS NOT NULL
+        AND NOT (p.drv_refund_net_of_tax + coalesce(p.drv_refund_tax_amount,0) >= p.payment_amount - 0.005
+                 AND NOT EXISTS (SELECT 1 FROM output._refd r WHERE r.store_location_id=p.store_location_id AND r.order_id=p.order_id)
+                 AND NOT EXISTS (SELECT 1 FROM output._voidd v WHERE v.store_location_id=p.store_location_id AND v.order_id=p.order_id)
+                 AND coalesce(o.drv_unpaid_amount,0) >= -0.005)
+      GROUP BY 1,2,3,4,5,6,7,8)
     SELECT tenant_id, store_location_id, business_date, order_hour, channel_key, revenue_center_key, daypart_key, order_source_key,
       sum(order_count)::bigint order_count, sum(guest_count)::bigint guest_count, sum(gross_sales) gross_sales, sum(discount_amount) discount_amount, sum(refund_amount) refund_amount,
-      sum(net_sales) net_sales, sum(tax_amount) tax_amount, sum(tax_refund_amount) tax_refund_amount, sum(service_charge_amount) service_charge_amount, sum(gratuity_amount) gratuity_amount,
+      sum(net_sales) net_sales, sum(tax_amount) tax_amount, sum(tax_refund_amount) tax_refund_amount, sum(service_charge_amount) service_charge_amount, sum(gratuity_amount) gratuity_amount, sum(fundraising_amount) fundraising_amount,
       sum(item_qty) item_qty, sum(turn_time_seconds)::bigint turn_time_seconds, sum(turn_time_orders)::bigint turn_time_orders, sum(voided_item_orders)::bigint voided_item_orders,
       ${RUN} AS run_id, ${ASOF} AS as_of_ts
     FROM (SELECT * FROM sale UNION ALL SELECT * FROM ref) u GROUP BY 1,2,3,4,5,6,7,8`],
@@ -144,7 +161,7 @@ const STEPS = [
       ${K("i.tenant_id", "i.revenue_center_name")} AS revenue_center_key, ${K("i.tenant_id", "i.dining_option_name")} AS channel_key,
       ${K("i.tenant_id", "i.service_window_name")} AS daypart_key, i.drv_sales_status AS sales_status,
         sum(i.drv_countable_quantity) AS qty_sold, sum(i.drv_gross_sales) AS gross_amount, sum(i.drv_discount_incl_check_share) AS discount_amount, 0::numeric AS refund_amount,
-        sum(i.drv_gross_sales - i.drv_discount_incl_check_share) AS net_amount, sum(i.drv_countable_tax_amount) AS tax_amount,
+        sum(i.drv_gross_sales - i.drv_discount_incl_check_share) AS net_amount, sum(i.drv_countable_tax_amount) AS tax_amount, 0::numeric AS tax_refund_amount, sum(i.drv_nontaxable_base) AS nontaxable_amount,
         coalesce(sum(i.item_price_before_discount) FILTER (WHERE i.drv_sales_status='VOIDED'),0) AS voided_gross_amount,
         coalesce(sum(i.item_quantity) FILTER (WHERE i.drv_sales_status='VOIDED'),0) AS voided_qty, sum(i.drv_deferred_amount) AS deferred_amount,
         coalesce(sum(i.item_quantity) FILTER (WHERE i.drv_sales_status='WASTE'),0) AS waste_qty,
@@ -156,13 +173,13 @@ const STEPS = [
       ${K("i.tenant_id", MI("i"))} AS menu_item_key, ${K("i.tenant_id", SC("i"))} AS sales_category_key,
       ${K("i.tenant_id", "i.revenue_center_name")} AS revenue_center_key, ${K("i.tenant_id", "i.dining_option_name")} AS channel_key,
       ${K("i.tenant_id", "i.service_window_name")} AS daypart_key, i.drv_sales_status AS sales_status,
-        0::numeric, 0::numeric, 0::numeric, sum(coalesce(i.items_refund_amount,0)) AS refund_amount, -sum(coalesce(i.items_refund_amount,0)) AS net_amount, 0::numeric,
+        0::numeric, 0::numeric, 0::numeric, sum(coalesce(i.items_refund_amount,0)) AS refund_amount, -sum(coalesce(i.items_refund_amount,0)) AS net_amount, 0::numeric, sum(coalesce(i.drv_refund_tax,0)), 0::numeric,
         0::numeric, 0::numeric, 0::numeric, 0::numeric, 0::numeric
       FROM sem.sem_order_items i JOIN output._ord o ON o.store_location_id=i.store_location_id AND o.order_id=i.order_id
-      WHERE i.row_type='item' AND i.drv_refund_date IS NOT NULL AND coalesce(i.items_refund_amount,0) > 0 GROUP BY 1,2,3,4,5,6,7,8,9,10)
+      WHERE i.row_type='item' AND i.drv_refund_date IS NOT NULL AND (coalesce(i.items_refund_amount,0) > 0 OR coalesce(i.drv_refund_tax,0) > 0) GROUP BY 1,2,3,4,5,6,7,8,9,10)
     SELECT tenant_id, store_location_id, business_date, order_hour, menu_item_key, sales_category_key, revenue_center_key, channel_key, daypart_key, sales_status,
       sum(qty_sold) AS qty_sold, sum(gross_amount) AS gross_amount, sum(discount_amount) AS discount_amount, sum(refund_amount) AS refund_amount, sum(net_amount) AS net_amount,
-      sum(tax_amount) AS tax_amount, sum(voided_gross_amount) AS voided_gross_amount, sum(voided_qty) AS voided_qty, sum(deferred_amount) AS deferred_amount,
+      sum(tax_amount) AS tax_amount, sum(tax_refund_amount) AS tax_refund_amount, sum(nontaxable_amount) AS nontaxable_amount, sum(voided_gross_amount) AS voided_gross_amount, sum(voided_qty) AS voided_qty, sum(deferred_amount) AS deferred_amount,
       sum(waste_qty) AS waste_qty, sum(waste_amount) AS waste_amount, ${RUN} AS run_id, ${ASOF} AS as_of_ts
     FROM (SELECT * FROM sale UNION ALL SELECT * FROM ref) u GROUP BY 1,2,3,4,5,6,7,8,9,10`],
 
@@ -183,6 +200,9 @@ const STEPS = [
   // a group that has a parent is shown as subgroup under that parent, tags come from the tag lookups. Everything sits on the ORDER date.
   // line_type: menuItem | openItem | modifier | specialRequest (a modifier with no modifier group). size_modifier is filled only for
   // size groups (pricing mode REPLACES_PRICE) - Gyro has none.
+  ["ref_menu_group_override", `CREATE TABLE output.ref_menu_group_override AS
+    SELECT * FROM (VALUES ${MGO_VALUES}) AS t(menu_group_id, menu_group_name, menu_name)`],
+
   ["agg_product_mix_daily", `CREATE TABLE output.agg_product_mix_daily AS
     WITH mgx AS ( -- dominant group name per modifier name, to tell real modifiers (group name lost from latest copy) from true free-text special requests (INFERRED)
       SELECT modifier_name, mode() WITHIN GROUP (ORDER BY modifier_group_name) nm
@@ -194,7 +214,7 @@ const STEPS = [
         i.sales_category_id, i.sales_category_name AS cat_name_line, NULL::text AS size_modifier, NULL::text AS modifier_name, i.item_name AS item_name_assold,
         sum(i.drv_countable_quantity) AS qty_sold, sum(i.drv_gross_sales) AS gross_amount, sum(i.drv_discount_incl_check_share) AS discount_amount,
         sum(coalesce(i.items_refund_amount,0)) AS refund_amount,
-        coalesce(sum(i.item_price_after_discount) FILTER (WHERE i.drv_sales_status='VOIDED'),0) AS void_amount, sum(i.drv_countable_tax_amount) AS tax_amount,
+        coalesce(sum(i.item_price_after_discount) FILTER (WHERE i.drv_sales_status='VOIDED'),0) AS void_amount, sum(i.drv_countable_tax_amount - coalesce(i.drv_refund_tax,0)) AS tax_amount,
         coalesce(sum(i.item_quantity) FILTER (WHERE i.drv_sales_status='WASTE'),0) AS waste_qty,
         coalesce(sum(i.item_price_before_discount) FILTER (WHERE i.drv_sales_status='WASTE'),0) AS waste_amount,
         coalesce(sum(i.item_price_before_discount) FILTER (WHERE i.drv_sales_status='VOIDED'),0) AS voided_gross_amount,
@@ -224,8 +244,8 @@ const STEPS = [
       SELECT menu_group_id, mode() WITHIN GROUP (ORDER BY menu_group_name) AS gnm, mode() WITHIN GROUP (ORDER BY menu_name) AS mnm
       FROM sem.sem_order_items WHERE row_type='item' AND nullif(menu_group_id,'') IS NOT NULL GROUP BY 1),
     r AS (
-      SELECT u.tenant_id, u.store_location_id, u.business_date, u.line_type, coalesce(u.menu_name, gx.mnm) AS menu_name,
-        coalesce(CASE WHEN g.parent_menu_group_id IS NOT NULL THEN g.parent_menu_group_name ELSE g.menu_group_name END, u.group_name_line, gx.gnm) AS menu_group_name,
+      SELECT u.tenant_id, u.store_location_id, u.business_date, u.line_type, coalesce(u.menu_name, mgo.mname, gx.mnm) AS menu_name,
+        coalesce(CASE WHEN g.parent_menu_group_id IS NOT NULL THEN g.parent_menu_group_name ELSE g.menu_group_name END, u.group_name_line, gx.gnm, mgo.gname) AS menu_group_name,
         CASE WHEN g.parent_menu_group_id IS NOT NULL THEN g.menu_group_name END AS subgroup_name,
         coalesce(nullif(u.item_name_assold,''), mi.menu_item_name, u.item_name_line) AS item_name, u.size_modifier, u.modifier_name,
         coalesce(sc.sales_category_name, u.cat_name_line, 'No Sales Category Assigned') AS sales_category_name,
@@ -233,6 +253,7 @@ const STEPS = [
         u.qty_sold, u.gross_amount, u.discount_amount, u.refund_amount, u.void_amount, u.tax_amount, u.waste_qty, u.waste_amount, u.voided_gross_amount, u.voided_qty
       FROM u
       LEFT JOIN gx ON gx.menu_group_id = u.menu_group_id
+      LEFT JOIN (VALUES ${MGO_VALUES}) AS mgo(menu_group_id, gname, mname) ON mgo.menu_group_id = u.menu_group_id
       LEFT JOIN LATERAL (SELECT x.* FROM sem.sem_menu_group x WHERE x.store_location_id = u.store_location_id AND x.menu_group_id = u.menu_group_id
           ORDER BY (x.copy_business_date <= u.business_date) DESC, CASE WHEN x.copy_business_date <= u.business_date THEN x.copy_business_date END DESC NULLS LAST, x.copy_business_date LIMIT 1) g ON true
       LEFT JOIN sem.sem_menu_item mi ON mi.store_location_id = u.store_location_id AND mi.menu_item_id = u.menu_item_id
@@ -263,7 +284,7 @@ const STEPS = [
       FROM b GROUP BY 1,2,3,4,5,6,7
       UNION ALL
       SELECT tenant_id, store_location_id, ${D("payment_refund_business_date")}, 'REFUND', tcode, dining_option_name, revenue_center_name,
-        0, 0, 0, 0, 0, sum(drv_refund_net), sum(drv_tip_refund), 0, count(*), 0, 0 FROM b WHERE payment_refund_business_date IS NOT NULL GROUP BY 1,2,3,4,5,6,7
+        0, 0, 0, 0, -sum(coalesce(drv_refund_tax_amount,0)), sum(drv_refund_net), sum(drv_tip_refund), 0, count(*), 0, 0 FROM b WHERE payment_refund_business_date IS NOT NULL GROUP BY 1,2,3,4,5,6,7
       UNION ALL
       SELECT tenant_id, store_location_id, ${D("order_business_date")}, 'ORDER_TIPS', tcode, dining_option_name, revenue_center_name,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, sum(drv_tips) FROM b GROUP BY 1,2,3,4,5,6,7
@@ -277,11 +298,11 @@ const STEPS = [
     FROM u GROUP BY 1,2,3,4,5,6,7`],
 
   ["agg_charge_daily", `CREATE TABLE output.agg_charge_daily AS
-    WITH h AS (SELECT * FROM sem.sem_order_header WHERE source_array_index IS NOT NULL),
-    sale AS (SELECT tenant_id, store_location_id, ${D("order_business_date")} AS business_date, ${K("tenant_id", "coalesce(config_service_charge_service_charge_name,'')||'|'||coalesce(service_charge_type,'')||'|'||coalesce(is_gratuity_charge,false)::text||'|'||coalesce(is_taxable_charge,false)::text")} AS service_charge_key,
+    WITH h AS (SELECT * FROM sem.sem_order_header WHERE source_array_index IS NOT NULL AND check_service_charge_category IS DISTINCT FROM 'FUNDRAISING_CAMPAIGN'),
+    sale AS (SELECT tenant_id, store_location_id, ${D("order_business_date")} AS business_date, ${K("tenant_id", "coalesce(coalesce(config_service_charge_service_charge_name, check_service_charge_name),'')||'|'||coalesce(service_charge_type,'')||'|'||coalesce(is_gratuity_charge,false)::text||'|'||coalesce(is_taxable_charge,false)::text")} AS service_charge_key,
         count(*)::bigint AS charge_count, sum(drv_live_charge_amount) AS charge_gross, 0::numeric AS charge_refund_amount, sum(drv_live_charge_amount) AS charge_amount, sum(drv_charge_tax_amount) AS charge_tax_amount
-      FROM h GROUP BY 1,2,3,4),
-    ref AS (SELECT tenant_id, store_location_id, ${D("drv_charge_refund_date")} AS business_date, ${K("tenant_id", "coalesce(config_service_charge_service_charge_name,'')||'|'||coalesce(service_charge_type,'')||'|'||coalesce(is_gratuity_charge,false)::text||'|'||coalesce(is_taxable_charge,false)::text")} AS service_charge_key,
+      FROM h WHERE is_order_voided IS NOT TRUE GROUP BY 1,2,3,4),  -- charges on a voided order are not counted (Toast)
+    ref AS (SELECT tenant_id, store_location_id, ${D("drv_charge_refund_date")} AS business_date, ${K("tenant_id", "coalesce(coalesce(config_service_charge_service_charge_name, check_service_charge_name),'')||'|'||coalesce(service_charge_type,'')||'|'||coalesce(is_gratuity_charge,false)::text||'|'||coalesce(is_taxable_charge,false)::text")} AS service_charge_key,
         0::bigint, 0::numeric, sum(coalesce(service_charge_refund_amount,0)), -sum(coalesce(service_charge_refund_amount,0)), 0::numeric
       FROM h WHERE drv_charge_refund_date IS NOT NULL AND coalesce(service_charge_refund_amount,0) > 0 GROUP BY 1,2,3,4)
     SELECT tenant_id, store_location_id, business_date, service_charge_key, sum(charge_count)::bigint AS charge_count, sum(charge_gross) AS charge_gross, sum(charge_refund_amount) AS charge_refund_amount,
@@ -301,7 +322,7 @@ const STEPS = [
         coalesce(sum(drv_taxable_amount) FILTER (WHERE is_tax_marketplace_remitted IS TRUE),0) AS facilitator_base
       FROM t GROUP BY 1,2,3,4),
     ref AS (SELECT tenant_id, store_location_id, ${D("drv_tax_refund_date")} AS business_date, ${K("tenant_id", "coalesce(tax_name,'')||'|'||coalesce(tax_rate::text,'')")} AS tax_key,
-        0::numeric, sum(coalesce(drv_tax_refund_amount,0)), -sum(coalesce(drv_tax_refund_amount,0)), 0::numeric, 0::numeric
+        0::numeric, sum(coalesce(drv_tax_refund_amount,0)), -sum(coalesce(drv_tax_refund_amount,0)), -sum(coalesce(drv_taxable_refund_amount,0)), 0::numeric
       FROM t WHERE drv_tax_refund_date IS NOT NULL AND coalesce(drv_tax_refund_amount,0) > 0 GROUP BY 1,2,3,4)
     SELECT tenant_id, store_location_id, business_date, tax_key, sum(tax_amount) AS tax_amount, sum(tax_refund_amount) AS tax_refund_amount, sum(net_tax_amount) AS net_tax_amount,
       sum(taxable_amount) AS taxable_amount, sum(facilitator_base) AS facilitator_base, ${RUN} AS run_id, ${ASOF} AS as_of_ts
@@ -319,6 +340,12 @@ const STEPS = [
       UNION ALL SELECT o.tenant_id, o.store_location_id, o.bd, o.order_id, ${K("o.tenant_id", "'UNPAID'")}, o.drv_unpaid_amount, 0
         FROM output._ord o WHERE o.drv_unpaid_amount > 0) x GROUP BY 1,2,3,4`],
 
+  // distinct voided orders per day (an order with two void reasons is one void order; agg_exception_daily is split by reason)
+  ["agg_void_daily", `CREATE TABLE output.agg_void_daily AS
+    SELECT i.tenant_id, i.store_location_id, ${D("i.order_business_date")} AS business_date, count(DISTINCT i.order_id)::bigint AS void_order_count,
+      sum(i.item_quantity) AS void_item_qty, sum(i.item_price_before_discount) AS void_amount, ${RUN} AS run_id, ${ASOF} AS as_of_ts
+    FROM sem.sem_order_items i WHERE i.row_type='item' AND i.drv_sales_status='VOIDED' GROUP BY 1,2,3`],
+
   ["agg_labor_daily", `CREATE TABLE output.agg_labor_daily AS
     SELECT tenant_id, store_location_id, ${D("labor_business_date")} AS business_date, ${K("tenant_id", "employee_id")} AS employee_key, ${K("tenant_id", "job_id")} AS job_key,
       count(*)::bigint AS shift_count, sum(employee_regular_hours) AS regular_hours, sum(labor_overtime_hours) AS overtime_hours, sum(drv_regular_pay::numeric) AS regular_pay,
@@ -330,8 +357,12 @@ const STEPS = [
 
 async function main() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
-  await pool.query('DROP SCHEMA IF EXISTS "output" CASCADE; CREATE SCHEMA "output";');
+  // ONLY=<table> rebuilds just that table (dev/fix runs); default rebuilds the whole schema
+  const ONLY = process.env.ONLY;
+  if (ONLY) await pool.query(`DROP TABLE IF EXISTS output.${ONLY.replace(/[^a-z_0-9]/gi, "")} CASCADE`);
+  else await pool.query('DROP SCHEMA IF EXISTS "output" CASCADE; CREATE SCHEMA "output";');
   for (const [name, sql] of STEPS) {
+    if (ONLY && name !== ONLY) continue;
     try { await pool.query(sql); } catch (e) { throw new Error(`${name}: ${e.message}`); }
   }
   const t = (await pool.query(`select table_name from information_schema.tables where table_schema='output' and table_name not like '\\_%' order by 1`)).rows;

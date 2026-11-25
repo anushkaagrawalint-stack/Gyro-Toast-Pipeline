@@ -1,0 +1,2 @@
+dining_option_id,dining_option_name,note
+e6a38d57-f26c-42b9-a002-dea2a6cf88df,Grubhub - Takeout,"Missing from every store's Toast config so the API cannot name it; name taken from Toast's Dining options summary (FY2025 Q3: 347 orders = 104 named + 243 API orders with this id)."

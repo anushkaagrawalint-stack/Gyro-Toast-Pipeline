@@ -202,6 +202,14 @@ models:
       source_table: drv_order
       source_column: drv_hour_order_opened_at
       how: own row
+  - name: drv_turn_seconds
+    description: 'Calculation: SECONDS BETWEEN o.order_opened_at AND o.order_paid_at  -- NULL when the order has no paid time; zero or negative values kept (Toast turn time)'
+    data_type: NUMERIC
+    meta:
+      stands_for_sw_column: drv_turn_seconds
+      source_table: drv_order
+      source_column: drv_turn_seconds
+      how: own row
   - name: drv_order_day_of_week
     description: 'The real weekday of the order (not the schedule setting that shares the name day_of_week). Calculation: weekday name (Monday..Sunday) of o.order_business_date (YYYYMMDD, already the store''s
       local business day)'
@@ -448,6 +456,14 @@ models:
       stands_for_sw_column: check_service_charge_category
       source_table: drv_service_charge
       source_column: check_service_charge_category
+      how: one row per service charge of the order (joined on tenant_location_id + order_id)
+  - name: check_service_charge_name
+    description: The name of this service charge as written on the order itself. Used when the charge's setup record no longer exists.
+    data_type: STRING
+    meta:
+      stands_for_sw_column: check_service_charge_name
+      source_table: drv_service_charge
+      source_column: check_service_charge_name
       how: one row per service charge of the order (joined on tenant_location_id + order_id)
   - name: drv_live_charge_amount
     description: 'The amount of one service charge. A check with two charges has two rows, one per charge. Calculation: s.service_charge_amount IF LIVE_CHECK(c of s.check_id) ELSE 0'
