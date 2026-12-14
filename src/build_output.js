@@ -212,6 +212,7 @@ const STEPS = [
         CASE WHEN i.drv_is_open_item = 1 THEN 'openItem' ELSE 'menuItem' END AS line_type,
         i.menu_name, i.menu_group_id, i.menu_group_name AS group_name_line, i.menu_item_id, i.menu_item_name AS item_name_line,
         i.sales_category_id, i.sales_category_name AS cat_name_line, NULL::text AS size_modifier, NULL::text AS modifier_name, i.item_name AS item_name_assold,
+        i.dining_option_name,
         sum(i.drv_countable_quantity) AS qty_sold, sum(i.drv_gross_sales) AS gross_amount, sum(i.drv_discount_incl_check_share) AS discount_amount,
         sum(coalesce(i.items_refund_amount,0)) AS refund_amount,
         coalesce(sum(i.item_price_after_discount) FILTER (WHERE i.drv_sales_status='VOIDED'),0) AS void_amount, sum(i.drv_countable_tax_amount - coalesce(i.drv_refund_tax,0)) AS tax_amount,
@@ -219,7 +220,7 @@ const STEPS = [
         coalesce(sum(i.item_price_before_discount) FILTER (WHERE i.drv_sales_status='WASTE'),0) AS waste_amount,
         coalesce(sum(i.item_price_before_discount) FILTER (WHERE i.drv_sales_status='VOIDED'),0) AS voided_gross_amount,
         coalesce(sum(i.item_quantity) FILTER (WHERE i.drv_sales_status='VOIDED'),0) AS voided_qty
-      FROM sem.sem_order_items i WHERE i.row_type='item' GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14),
+      FROM sem.sem_order_items i WHERE i.row_type='item' GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15),
     mdf AS (
       SELECT m.tenant_id, m.store_location_id, ${D("m.order_business_date")} AS business_date,
         CASE WHEN coalesce(nullif(m.modifier_group_name,''), mgx.nm) IS NULL THEN 'specialRequest' ELSE 'modifier' END AS line_type,
@@ -227,6 +228,7 @@ const STEPS = [
         m.sales_category_id, m.sales_category_name AS cat_name_line,
         CASE WHEN m.modifier_group_pricing_mode = 'REPLACES_PRICE' THEN m.modifier_name END AS size_modifier,
         CASE WHEN m.modifier_group_pricing_mode = 'REPLACES_PRICE' THEN NULL ELSE m.modifier_name END AS modifier_name, p.item_name AS item_name_assold,
+        m.dining_option_name,
         coalesce(sum(m.modifier_quantity) FILTER (WHERE m.drv_sales_status='SOLD'),0) AS qty_sold,
         coalesce(sum(m.modifier_price_before_discount) FILTER (WHERE m.drv_sales_status='SOLD'),0) AS gross_amount, 0::numeric AS discount_amount, 0::numeric AS refund_amount,
         coalesce(sum(m.modifier_price_after_discount) FILTER (WHERE m.drv_sales_status='VOIDED'),0) AS void_amount, 0::numeric AS tax_amount,
@@ -238,7 +240,7 @@ const STEPS = [
       LEFT JOIN (SELECT DISTINCT ON (store_location_id, item_id) store_location_id, item_id, menu_name, menu_group_id, menu_group_name, menu_item_id, menu_item_name, item_name
                  FROM sem.sem_order_items WHERE row_type='item' ORDER BY store_location_id, item_id) p ON p.store_location_id = m.store_location_id AND p.item_id = m.item_id
       LEFT JOIN mgx ON mgx.modifier_name = m.modifier_name
-      WHERE m.row_type='modifier' GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14),
+      WHERE m.row_type='modifier' GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15),
     u AS (SELECT * FROM itm UNION ALL SELECT * FROM mdf),
     gx AS ( -- best-effort crosswalk: dominant group/menu name per menu_group_id, to recover historical lines whose current-copy name is NULL (INFERRED)
       SELECT menu_group_id, mode() WITHIN GROUP (ORDER BY menu_group_name) AS gnm, mode() WITHIN GROUP (ORDER BY menu_name) AS mnm
@@ -250,6 +252,7 @@ const STEPS = [
         coalesce(nullif(u.item_name_assold,''), mi.menu_item_name, u.item_name_line) AS item_name, u.size_modifier, u.modifier_name,
         coalesce(sc.sales_category_name, u.cat_name_line, 'No Sales Category Assigned') AS sales_category_name,
         CASE WHEN u.modifier_name IS NULL AND u.size_modifier IS NULL THEN it.item_tags ELSE ot.item_tags END AS item_tags,
+        u.dining_option_name,
         u.qty_sold, u.gross_amount, u.discount_amount, u.refund_amount, u.void_amount, u.tax_amount, u.waste_qty, u.waste_amount, u.voided_gross_amount, u.voided_qty
       FROM u
       LEFT JOIN gx ON gx.menu_group_id = u.menu_group_id
@@ -264,12 +267,12 @@ const STEPS = [
       LEFT JOIN LATERAL (SELECT x.item_tags FROM sem.sem_modifier_option_tag x WHERE x.store_location_id = u.store_location_id AND x.modifier_option_name = coalesce(u.modifier_name, u.size_modifier)
           ORDER BY (x.copy_business_date <= u.business_date) DESC, CASE WHEN x.copy_business_date <= u.business_date THEN x.copy_business_date END DESC NULLS LAST, x.copy_business_date LIMIT 1) ot ON true)
     SELECT tenant_id, store_location_id, business_date,
-      output.k(tenant_id, coalesce(line_type,'')||'|'||coalesce(menu_name,'')||'|'||coalesce(menu_group_name,'')||'|'||coalesce(subgroup_name,'')||'|'||coalesce(item_name,'')||'|'||coalesce(size_modifier,'')||'|'||coalesce(modifier_name,'')) AS line_key,
-      line_type, menu_name, menu_group_name, subgroup_name, item_name, size_modifier, modifier_name, sales_category_name, item_tags,
+      output.k(tenant_id, coalesce(line_type,'')||'|'||coalesce(menu_name,'')||'|'||coalesce(menu_group_name,'')||'|'||coalesce(subgroup_name,'')||'|'||coalesce(item_name,'')||'|'||coalesce(size_modifier,'')||'|'||coalesce(modifier_name,'')||'|'||coalesce(dining_option_name,'')) AS line_key,
+      line_type, menu_name, menu_group_name, subgroup_name, item_name, size_modifier, modifier_name, sales_category_name, item_tags, dining_option_name,
       sum(qty_sold) AS qty_sold, sum(gross_amount) AS gross_amount, sum(discount_amount) AS discount_amount, sum(refund_amount) AS refund_amount, sum(void_amount) AS void_amount,
       sum(gross_amount - discount_amount - refund_amount) AS net_amount, sum(tax_amount) AS tax_amount, sum(waste_qty) AS waste_qty, sum(waste_amount) AS waste_amount,
       sum(voided_gross_amount) AS voided_gross_amount, sum(voided_qty) AS voided_qty, ${RUN} AS run_id, ${ASOF} AS as_of_ts
-    FROM r GROUP BY tenant_id, store_location_id, business_date, line_type, menu_name, menu_group_name, subgroup_name, item_name, size_modifier, modifier_name, sales_category_name, item_tags
+    FROM r GROUP BY tenant_id, store_location_id, business_date, line_type, menu_name, menu_group_name, subgroup_name, item_name, size_modifier, modifier_name, sales_category_name, item_tags, dining_option_name
     HAVING sum(qty_sold) <> 0 OR sum(gross_amount) <> 0 OR sum(void_amount) <> 0 OR sum(voided_qty) <> 0 OR sum(waste_qty) <> 0`],
 
   ["agg_payment_daily", `CREATE TABLE output.agg_payment_daily AS
